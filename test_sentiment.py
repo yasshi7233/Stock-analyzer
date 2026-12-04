@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
+from fetch import ProviderConnectionError, ProviderRateLimitError
 from sentiment import (
     NEGATIVE_THRESHOLD,
     POSITIVE_THRESHOLD,
@@ -110,6 +111,13 @@ class TestSentiment:
         df = get_sentiment("FAIL")
         assert isinstance(df, pd.DataFrame)
         assert df.empty
+
+        with pytest.raises(ProviderConnectionError):
+            get_sentiment("FAIL", raise_errors=True)
+
+        mock_ticker.side_effect = RuntimeError("429 Too Many Requests")
+        with pytest.raises(ProviderRateLimitError):
+            get_sentiment("FAIL", raise_errors=True)
 
     def test_get_sentiment_invalid_ticker(self):
         assert get_sentiment("").empty

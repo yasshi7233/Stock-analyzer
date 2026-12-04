@@ -1,5 +1,13 @@
 from datetime import date, datetime
-from typing import Any, Tuple
+import re
+from typing import Any, Dict, Tuple
+
+import pandas as pd
+
+
+_VALID_TICKER_RE = re.compile(r"^[A-Z0-9.\-&^=/]+$")
+_HAS_ALNUM_RE = re.compile(r"[A-Z0-9]")
+REQUIRED_OHLCV_COLUMNS = ("Open", "High", "Low", "Close", "Volume")
 
 
 def clean_ticker_input(ticker: Any) -> str:
@@ -14,6 +22,44 @@ def clean_ticker_input(ticker: Any) -> str:
     if not ticker or not isinstance(ticker, str):
         return ""
     return ticker.strip().upper()
+
+
+def clean_search_query(query: Any) -> str:
+    """Sanitizes a company or ticker search query.
+
+    Parameters:
+        query: User-provided search string.
+
+    Returns:
+        Trimmed string with collapsed internal whitespace, or empty string.
+    """
+    if not query or not isinstance(query, str):
+        return ""
+    return " ".join(query.strip().split())
+
+
+def validate_ticker_format(ticker: Any) -> Tuple[bool, str]:
+    """Validates that a ticker symbol has a usable format for Yahoo Finance.
+
+    Parameters:
+        ticker: Raw or cleaned ticker symbol.
+
+    Returns:
+        Tuple of (is_valid: bool, error_message: str).
+    """
+    cleaned = clean_ticker_input(ticker)
+    if not cleaned:
+        return False, "Please enter a non-empty ticker symbol."
+    if len(cleaned) > 25:
+        return False, "Ticker symbol is too long (maximum 25 characters)."
+    if any(ch.isspace() for ch in cleaned):
+        return False, "Ticker symbol cannot contain spaces."
+    if not _VALID_TICKER_RE.match(cleaned) or not _HAS_ALNUM_RE.search(cleaned):
+        return (
+            False,
+            "Ticker symbol contains invalid characters. Use letters, digits, or standard exchange suffixes (e.g., AAPL, RELIANCE.NS).",
+        )
+    return True, ""
 
 
 def validate_date_range(start_date: Any, end_date: Any) -> Tuple[bool, str]:
@@ -57,3 +103,54 @@ def validate_date_range(start_date: Any, end_date: Any) -> Tuple[bool, str]:
 
     return True, ""
 
+
+def validate_ohlcv_dataframe(df: Any) -> Tuple[bool, str]:
+    """Validates that historical market data has required OHLCV columns and usable prices.
+
+    Parameters:
+        df: Candidate pandas DataFrame returned from market data fetching.
+
+    Returns:
+        Tuple of (is_valid: bool, error_message: str).
+    """
+    if not isinstance(df, pd.DataFrame) or df.empty:
+        return False, "No historical price data available."
+
+    missing_cols = [col for col in REQUIRED_OHLCV_COLUMNS if col not in df.columns]
+    if missing_cols:
+        return False, f"Market data is missing required columns: {', '.join(missing_cols)}."
+
+    close_series = pd.to_numeric(df["Close"], errors="coerce").dropna()
+    if close_series.empty:
+        return False, "Market data contains no valid numeric Close prices."
+
+    if (close_series <= 0).all():
+        return False, "Market data contains no positive Close prices."
+
+    return True, ""
+
+
+def check_analysis_readiness(df: Any) -> Dict[str, Any]:
+    """Evaluates whether sufficient historical observations exist for each analysis feature.
+
+    Parameters:
+        df: Historical OHLCV DataFrame.
+
+    Returns:
+        Dict with 'total_rows' and boolean flags for price_chart, sma_20, sma_50,
+        rsi_14, macd, and backtest.
+    """
+    if not isinstance(df, pd.DataFrame) or df.empty or "Close" not in df.columns:
+        total_rows = 0
+    else:
+        total_rows = int(pd.to_numeric(df["Close"], errors="coerce").dropna().shape[0])
+
+    return {
+        "total_rows": total_rows,
+        "price_chart": total_rows >= 1,
+        "sma_20": total_rows >= 20,
+        "sma_50": total_rows >= 50,
+        "rsi_14": total_rows >= 15,
+        "macd": total_rows >= 26,
+        "backtest": total_rows >= 51,
+    }

@@ -2,6 +2,8 @@ import pandas as pd
 from textblob import TextBlob
 import yfinance as yf
 
+from fetch import classify_provider_error
+
 # Shared sentiment classification thresholds
 POSITIVE_THRESHOLD = 0.1
 NEGATIVE_THRESHOLD = -0.1
@@ -19,22 +21,29 @@ def classify_polarity(polarity: float) -> str:
     return "Neutral"
 
 
-def get_sentiment(ticker: str) -> pd.DataFrame:
+def get_sentiment(ticker: str, raise_errors: bool = False) -> pd.DataFrame:
     """Fetches latest news headlines for a ticker from Yahoo Finance
 
     and computes sentiment polarity and subjectivity using TextBlob.
 
+    Parameters:
+        ticker: Stock ticker symbol.
+        raise_errors: When True, provider/network errors raise DataProviderError
+                      instead of returning an empty DataFrame.
+
     Returns:
         DataFrame with columns: Headline, polarity, subjectivity, Sentiment.
-        Returns an empty DataFrame if no news is available or on network/API failure.
+        Returns an empty DataFrame if no news is available (or on error when raise_errors=False).
     """
-    if not ticker or not isinstance(ticker, str):
+    if not ticker or not isinstance(ticker, str) or not ticker.strip():
         return pd.DataFrame()
 
     try:
         stock = yf.Ticker(ticker.strip().upper())
         news = getattr(stock, "news", None)
-    except Exception:
+    except Exception as exc:
+        if raise_errors:
+            raise classify_provider_error(exc) from exc
         # Fallback gracefully on network or unexpected Yahoo Finance issues
         return pd.DataFrame()
 

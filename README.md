@@ -6,7 +6,9 @@ An interactive web application for stock market technical analysis, SMA crossove
 
 ## What It Does
 
-- **Live Market Data:** Fetches historical and real-time stock price data from Yahoo Finance for any valid ticker worldwide (e.g., `AAPL`, `MSFT`, `GOOG`, or Indian equities like `RELIANCE.NS`).
+- **Dynamic Global Company & Ticker Search:** Search stocks dynamically by company name, partial name, or ticker symbol (with fuzzy matching for minor typos) powered by `yfinance.Search()`. Results display company name, exact Yahoo Finance ticker, and exchange so you can confirm the exact listing before running analysis.
+- **Global Market Support & Manual Fallback:** Supports Indian equities (NSE `.NS`, BSE `.BO`) and international markets (NASDAQ, NYSE, Tokyo `.T`, XETRA `.DE`, and other Yahoo Finance exchanges), with an optional manual ticker fallback if search is unavailable.
+- **Live Market Data & Readiness Checks:** Fetches OHLCV price history and native trading currency when available, validates data completeness, and evaluates per-indicator observation requirements so available sections run independently even for newly listed or partial-history stocks.
 - **Technical Indicators:** Computes key technical indicators from scratch using pandas with guaranteed input immutability:
   - **SMA (Simple Moving Average):** 20-day and 50-day moving averages.
   - **RSI (Relative Strength Index, 14-day):** Wilder's smoothed RSI with robust handling of flat prices and extreme runs.
@@ -35,10 +37,14 @@ An interactive web application for stock market technical analysis, SMA crossove
 
 ```mermaid
 flowchart TD
-    User([User / Sidebar]) -->|Ticker, Date Range, Indicators| App[app.py / Streamlit Dashboard]
+    User([User / Sidebar]) -->|Search Query| Search[fetch.py: search_stocks]
+    Search -->|yf.Search API| YF[(Yahoo Finance)]
+    Search -->|Equity Matches| User
+    User -->|Selected Ticker, Dates, Indicators| App[app.py / Streamlit Dashboard]
     App -->|Ticker & Dates| Fetch[fetch.py: fetch_stock_data]
-    Fetch -->|yfinance API| YF[(Yahoo Finance)]
+    Fetch -->|OHLCV API| YF
     Fetch -->|Clean OHLCV DataFrame & Currency| App
+    App -->|Per-Feature Readiness Check| Valid[validation.py]
     App -->|In-memory DataFrame| Indicators[indicators.py: add_sma, add_rsi, add_macd]
     Indicators -->|Enriched DataFrame| App
     App -->|In-memory DataFrame & Capital| Backtest[backtest.py: run_backtest]
@@ -48,12 +54,13 @@ flowchart TD
     App -->|Plotly Figures & Metric Cards| UI([Interactive Browser Tabs: Analysis, Backtest, News Sentiment])
 ```
 
-1. **Sidebar inputs** (ticker symbol, date boundaries, indicator toggles, initial capital) are sanitized and validated.
-2. `fetch.py` handles communication with Yahoo Finance, returns standardized OHLCV DataFrames, and extracts native currency metadata.
-3. `indicators.py` generates new indicator series non-destructively on DataFrame copies.
-4. `backtest.py` executes signal detection, portfolio simulation, and metric aggregation directly in memory with zero CSV side effects.
-5. `sentiment.py` fetches recent news, computes TextBlob polarity scores, and classifies headlines using centralized threshold constants.
-6. `app.py` organizes output into three dedicated tabs: **Analysis**, **Backtest**, and **News Sentiment**.
+1. **Company Search & Selection:** Users search by company name, partial name, or ticker symbol (with an optional manual ticker fallback). Matching equities are fetched dynamically via `yf.Search()`, filtered to equities, deduplicated, and presented with company name, ticker, and exchange for explicit confirmation.
+2. **Validation & Readiness Checks:** `validation.py` sanitizes search queries and tickers, validates date ranges and OHLCV data, and checks minimum observation requirements per feature (`SMA 20`: 20 days, `SMA 50`: 50 days, `RSI 14`: 15 days, `MACD`: 26 days, `Backtest`: 51 days) so supported tabs continue working even when another feature lacks sufficient data.
+3. `fetch.py` handles Yahoo Finance communication, preserves exact exchange suffixes (`.NS`, `.BO`, `.T`, etc.), extracts trading currency when available, and distinguishes empty/missing ticker responses from provider failures (network, timeout, rate limiting).
+4. `indicators.py` generates indicator series non-destructively on DataFrame copies.
+5. `backtest.py` executes signal detection, portfolio simulation, and metric aggregation directly in memory with zero CSV side effects.
+6. `sentiment.py` fetches recent news, computes TextBlob polarity scores, and classifies headlines using centralized threshold constants.
+7. `app.py` caches search, price, and sentiment responses via `st.cache_data` (without caching temporary errors) and persists results across display-toggle reruns in `st.session_state`.
 
 ---
 
@@ -144,10 +151,12 @@ The project includes layout plans for visual portfolio documentation. Genuine UI
 
 ## Limitations & Disclaimers
 
+- **Data Provider Dependency:** Company search, historical quotes, currency metadata, and news headlines depend entirely on Yahoo Finance availability (`yfinance`). Coverage, delisted tickers, newly listed stocks, rate limits, and delayed quotes vary by market and exchange.
+- **Supported Markets:** Works with global equity exchanges indexed by Yahoo Finance, including Indian markets (`NSE` `.NS`, `BSE` `.BO`) and international exchanges (`NASDAQ`, `NYSE`, Tokyo `.T`, XETRA `.DE`, etc.). Search is filtered to `EQUITY` instruments.
+- **Minimum Data Requirements:** Newly listed stocks or narrow date ranges may not have enough trading days for all indicators (`SMA 20`: 20 days, `RSI 14`: 15 days, `MACD`: 26 days, `SMA 50`: 50 days, `Backtest`: 51 days). Supported sections render independently without fabricating missing values.
 - **Long-Only Strategy:** The built-in crossover engine only executes long positions (holding 100% cash or 100% equity). It does not model short selling, leverage, or fractional rebalancing.
 - **Transaction Costs & Slippage:** Backtest calculations currently assume zero brokerage commissions, zero exchange fees, and execution exactly at the daily close price without slippage.
 - **Past Performance:** Historical backtesting results do not guarantee future market returns.
-- **Data Source Dependencies:** Market quotes and headline feeds rely on Yahoo Finance APIs, which may experience occasional rate limits, delayed quotes, or news schema updates.
 - **NLP Sentiment Scope:** Headline sentiment is evaluated using TextBlob's lexical polarity dictionary; it does not account for complex financial jargon, sarcasm, or full article body text.
 
 ---
