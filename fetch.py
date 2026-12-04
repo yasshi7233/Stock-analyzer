@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import pandas as pd
 import yfinance as yf
 
@@ -276,6 +277,317 @@ def fetch_stock_data(ticker: str, period: str = "1y", start=None, end=None) -> t
         return pd.DataFrame(), metadata
 
     return df, metadata
+
+
+def _clean_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Normalizes columns, timezone, date ordering, duplicates, and numeric types."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    out = df.copy()
+    if isinstance(out.columns, pd.MultiIndex):
+        out.columns = out.columns.get_level_values(0)
+
+    required_cols = list(REQUIRED_OHLCV_COLUMNS)
+    if any(col not in out.columns for col in required_cols):
+        return pd.DataFrame()
+
+    out = out[required_cols].copy()
+    if hasattr(out.index, "tz") and out.index.tz is not None:
+        out.index = out.index.tz_localize(None)
+
+    for col in required_cols:
+        out[col] = pd.to_numeric(out[col], errors="coerce")
+
+    out.dropna(subset=["Close"], inplace=True)
+    if out.empty:
+        return pd.DataFrame()
+
+    # Keep chronological order and deduplicate repeated timestamps
+    out = out.sort_index()
+    out = out[~out.index.duplicated(keep="last")]
+    return out
+
+
+def _safe_float(value) -> float | None:
+    """Converts a value to float if finite and numeric, else returns None."""
+    try:
+        num = float(value)
+        if pd.isna(num):
+            return None
+        return num
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_int(value) -> int | None:
+    """Converts a value to int if valid, else returns None."""
+    num = _safe_float(value)
+    if num is None:
+        return None
+    return int(num)
+
+
+def _format_epoch_timestamp(epoch_value) -> str | None:
+    """Formats a Unix epoch timestamp into a readable UTC string."""
+    epoch_num = _safe_int(epoch_value)
+    if epoch_num is None or epoch_num <= 0:
+        return None
+    try:
+        dt = datetime.fromtimestamp(epoch_num, tz=timezone.utc)
+        return dt.strftime("%Y-%m-%d %H:%M UTC")
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def fetch_company_overview(ticker: str) -> dict:
+    """Fetches company background metadata and latest available market quote fields.
+
+    Returns a dict with 'Data unavailable'/None for any fields not provided by Yahoo Finance.
+    """
+    clean_ticker = clean_ticker_input(ticker)
+    overview = {
+        "symbol": clean_ticker,
+        "name": clean_ticker,
+        "exchange": None,
+        "country": None,
+        "sector": None,
+        "industry": None,
+        "currency": None,
+        "financial_currency": None,
+        "website": None,
+        "employees": None,
+        "market_cap": None,
+        "business_summary": None,
+        "current_price": None,
+        "previous_close": None,
+        "open_price": None,
+        "day_high": None,
+        "day_low": None,
+        "volume": None,
+        "fifty_two_week_high": None,
+        "fifty_two_week_low": None,
+        "market_state": None,
+        "quote_timestamp": None,
+        "retrieved_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if not clean_ticker:
+        return overview
+
+    stock = yf.Ticker(clean_ticker)
+
+    info = {}
+    try:
+        raw_info = stock.info
+        if isinstance(raw_info, dict):
+            info = raw_info
+    except Exception as exc:
+        if not _is_missing_ticker_exception(exc):
+            # Try fast_info before failing; raise only if fast_info also unavailable
+            try:
+                fi = getattr(stock, "fast_info", None)
+                if fi is None:
+                    raise classify_provider_error(exc) from exc
+            except DataProviderError:
+                raise
+            except Exception:
+                raise classify_provider_error(exc) from exc
+
+    if info:
+        overview["name"] = _safe_str(info.get("longName") or info.get("shortName")) or clean_ticker
+        overview["exchange"] = _safe_str(info.get("fullExchangeName") or info.get("exchange")) or None
+        overview["country"] = _safe_str(info.get("country")) or None
+        overview["sector"] = _safe_str(info.get("sector")) or None
+        overview["industry"] = _safe_str(info.get("industry")) or None
+        overview["currency"] = _safe_str(info.get("currency")) or None
+        overview["financial_currency"] = _safe_str(info.get("financialCurrency")) or overview["currency"]
+        overview["website"] = _safe_str(info.get("website")) or None
+        overview["employees"] = _safe_int(info.get("fullTimeEmployees"))
+        overview["market_cap"] = _safe_float(info.get("marketCap"))
+        overview["business_summary"] = _safe_str(info.get("longBusinessSummary")) or None
+
+        overview["current_price"] = _safe_float(info.get("currentPrice") or info.get("regularMarketPrice"))
+        overview["previous_close"] = _safe_float(info.get("regularMarketPreviousClose") or info.get("previousClose"))
+        overview["open_price"] = _safe_float(info.get("regularMarketOpen") or info.get("open"))
+        overview["day_high"] = _safe_float(info.get("regularMarketDayHigh") or info.get("dayHigh"))
+        overview["day_low"] = _safe_float(info.get("regularMarketDayLow") or info.get("dayLow"))
+        overview["volume"] = _safe_int(info.get("regularMarketVolume") or info.get("volume"))
+        overview["fifty_two_week_high"] = _safe_float(info.get("fiftyTwoWeekHigh"))
+        overview["fifty_two_week_low"] = _safe_float(info.get("fiftyTwoWeekLow"))
+        overview["market_state"] = _safe_str(info.get("marketState")) or None
+        overview["quote_timestamp"] = _format_epoch_timestamp(info.get("regularMarketTime"))
+
+    # Fill any missing quote essentials from fast_info if available
+    try:
+        fi = getattr(stock, "fast_info", None)
+        if fi is not None:
+            if overview["currency"] is None:
+                overview["currency"] = _safe_str(getattr(fi, "currency", None)) or None
+            if overview["exchange"] is None:
+                overview["exchange"] = _safe_str(getattr(fi, "exchange", None)) or None
+            if overview["current_price"] is None:
+                overview["current_price"] = _safe_float(getattr(fi, "last_price", None))
+            if overview["previous_close"] is None:
+                overview["previous_close"] = _safe_float(getattr(fi, "previous_close", None))
+            if overview["open_price"] is None:
+                overview["open_price"] = _safe_float(getattr(fi, "open", None))
+            if overview["day_high"] is None:
+                overview["day_high"] = _safe_float(getattr(fi, "day_high", None))
+            if overview["day_low"] is None:
+                overview["day_low"] = _safe_float(getattr(fi, "day_low", None))
+            if overview["volume"] is None:
+                overview["volume"] = _safe_int(getattr(fi, "last_volume", None))
+            if overview["fifty_two_week_high"] is None:
+                overview["fifty_two_week_high"] = _safe_float(getattr(fi, "year_high", None))
+            if overview["fifty_two_week_low"] is None:
+                overview["fifty_two_week_low"] = _safe_float(getattr(fi, "year_low", None))
+            if overview["market_cap"] is None:
+                overview["market_cap"] = _safe_float(getattr(fi, "market_cap", None))
+    except Exception:
+        pass
+
+    return overview
+
+
+def fetch_full_history(ticker: str) -> tuple[pd.DataFrame, dict]:
+    """Fetches maximum available daily OHLCV history using dividend- and split-adjusted prices.
+
+    Adjusting historical prices (auto_adjust=True) prevents artificial drops on split or
+    ex-dividend dates when computing multi-year returns.
+    """
+    clean_ticker = clean_ticker_input(ticker)
+    metadata = {
+        "currency": None,
+        "shortName": clean_ticker,
+        "symbol": clean_ticker,
+        "exchange": None,
+        "price_adjustment": "Dividend and split adjusted (auto_adjust=True)",
+    }
+    if not clean_ticker:
+        return pd.DataFrame(), metadata
+
+    stock = yf.Ticker(clean_ticker)
+    missing_from_history = False
+    try:
+        df = stock.history(period="max", auto_adjust=True)
+    except Exception as exc:
+        if _is_missing_ticker_exception(exc):
+            df = pd.DataFrame()
+            missing_from_history = True
+        else:
+            raise classify_provider_error(exc) from exc
+
+    if (df is None or df.empty) and not missing_from_history:
+        try:
+            df = yf.download(clean_ticker, period="max", progress=False, auto_adjust=True)
+        except Exception as exc:
+            if _is_missing_ticker_exception(exc):
+                df = pd.DataFrame()
+            else:
+                raise classify_provider_error(exc) from exc
+
+    try:
+        fi = getattr(stock, "fast_info", None)
+        if fi is not None:
+            curr = _safe_str(getattr(fi, "currency", None))
+            if curr:
+                metadata["currency"] = curr
+            exch = _safe_str(getattr(fi, "exchange", None))
+            if exch:
+                metadata["exchange"] = exch
+    except Exception:
+        pass
+
+    cleaned = _clean_ohlcv_df(df)
+    return cleaned, metadata
+
+
+def fetch_intraday_session(ticker: str) -> pd.DataFrame:
+    """Fetches 15-minute intraday OHLCV data for the latest available trading day."""
+    clean_ticker = clean_ticker_input(ticker)
+    if not clean_ticker:
+        return pd.DataFrame()
+
+    stock = yf.Ticker(clean_ticker)
+    try:
+        df = stock.history(period="5d", interval="15m", auto_adjust=True)
+    except Exception as exc:
+        if _is_missing_ticker_exception(exc):
+            return pd.DataFrame()
+        raise classify_provider_error(exc) from exc
+
+    cleaned = _clean_ohlcv_df(df)
+    if cleaned.empty:
+        return pd.DataFrame()
+
+    latest_day = cleaned.index.date[-1]
+    day_df = cleaned[cleaned.index.date == latest_day].copy()
+    return day_df
+
+
+def fetch_financial_statements(ticker: str) -> dict:
+    """Fetches annual and quarterly income statements and balance sheets from Yahoo Finance."""
+    clean_ticker = clean_ticker_input(ticker)
+    result = {
+        "currency": None,
+        "annual_income": pd.DataFrame(),
+        "annual_balance": pd.DataFrame(),
+        "quarterly_income": pd.DataFrame(),
+        "quarterly_balance": pd.DataFrame(),
+    }
+    if not clean_ticker:
+        return result
+
+    stock = yf.Ticker(clean_ticker)
+    has_info = False
+    try:
+        info = stock.info
+        if isinstance(info, dict) and info:
+            has_info = True
+            result["currency"] = _safe_str(info.get("financialCurrency") or info.get("currency")) or None
+    except Exception:
+        pass
+
+    if not has_info:
+        return result
+
+    if result["currency"] is None:
+        try:
+            fi = getattr(stock, "fast_info", None)
+            if fi is not None:
+                result["currency"] = _safe_str(getattr(fi, "currency", None)) or None
+        except Exception:
+            pass
+
+    for attr, key in [
+        ("income_stmt", "annual_income"),
+        ("balance_sheet", "annual_balance"),
+        ("quarterly_income_stmt", "quarterly_income"),
+        ("quarterly_balance_sheet", "quarterly_balance"),
+    ]:
+        try:
+            stmt = getattr(stock, attr, None)
+            if isinstance(stmt, pd.DataFrame) and not stmt.empty:
+                result[key] = stmt.copy()
+        except Exception:
+            pass
+
+    return result
+
+
+def fetch_sec_filings(ticker: str) -> list[dict]:
+    """Fetches recent SEC EDGAR filings via yfinance when available (US/ADR stocks)."""
+    clean_ticker = clean_ticker_input(ticker)
+    if not clean_ticker:
+        return []
+    stock = yf.Ticker(clean_ticker)
+    try:
+        filings = getattr(stock, "sec_filings", None)
+        if isinstance(filings, list):
+            return filings[:25]
+    except Exception:
+        pass
+    return []
 
 
 def display_summary(df: pd.DataFrame, ticker: str, currency: str | None = None):

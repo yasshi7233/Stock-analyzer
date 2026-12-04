@@ -6,16 +6,19 @@ An interactive web application for stock market technical analysis, SMA crossove
 
 ## What It Does
 
-- **Dynamic Global Company & Ticker Search:** Search stocks dynamically by company name, partial name, or ticker symbol (with fuzzy matching for minor typos) powered by `yfinance.Search()`. Results display company name, exact Yahoo Finance ticker, and exchange so you can confirm the exact listing before running analysis.
-- **Global Market Support & Manual Fallback:** Supports Indian equities (NSE `.NS`, BSE `.BO`) and international markets (NASDAQ, NYSE, Tokyo `.T`, XETRA `.DE`, and other Yahoo Finance exchanges), with an optional manual ticker fallback if search is unavailable.
-- **Live Market Data & Readiness Checks:** Fetches OHLCV price history and native trading currency when available, validates data completeness, and evaluates per-indicator observation requirements so available sections run independently even for newly listed or partial-history stocks.
-- **Technical Indicators:** Computes key technical indicators from scratch using pandas with guaranteed input immutability:
-  - **SMA (Simple Moving Average):** 20-day and 50-day moving averages.
-  - **RSI (Relative Strength Index, 14-day):** Wilder's smoothed RSI with robust handling of flat prices and extreme runs.
-  - **MACD (Moving Average Convergence Divergence):** 12/26 EMA line, 9 EMA signal line, and difference histogram.
-- **SMA Crossover Backtesting Engine:** Evaluates a quantitative momentum strategy directly in-memory against a buy-and-hold benchmark, tracking cash, shares, trade signals, and total portfolio valuation over time.
-- **News Sentiment Analysis:** Retrieves recent company headlines from Yahoo Finance and performs NLP sentiment analysis using TextBlob to classify headlines as Positive, Negative, or Neutral.
-- **Interactive Multi-Pane Charts:** Responsive Plotly visualizations for synchronized indicator tracking and trade entry/exit overlay.
+- **Dynamic Global Company & Ticker Search:** Search stocks dynamically by company name, partial name, or ticker symbol (with fuzzy matching) via `yfinance.Search()`. Results display company name, exact Yahoo Finance ticker, and exchange for confirmation, with an optional manual ticker fallback.
+- **1. Company Overview & Plain-English Summary:** Shows full company name, sector, industry, country, exchange, trading currency, employee count, website, market capitalization, business description, and an automatically generated plain-English summary covering positive highlights, concerns, and missing data.
+- **2. Market & Stock Analysis:**
+  - **Latest Quote:** Latest price, previous close, change %, open, day high/low, volume, 52-week high/low, market status, quote timestamp, and a **Refresh Data** button.
+  - **Automatic Multi-Period Returns:** Latest session, 1W, 1M, 3M, 6M, YTD, 1Y, 3Y, 5Y, and 10Y calculated from dividend-adjusted daily prices (marking incomplete periods cleanly).
+  - **Interactive Charts:** Quick period buttons (`1D` intraday, `1W`, `1M`, `3M`, `6M`, `YTD`, `1Y`, `3Y`, `5Y`, `10Y`, `MAX`) plus optional Custom Date Range, with Line, Candlestick, and Volume chart toggles.
+  - **Year-by-Year Performance:** Automatic calendar-year returns using prior year-end closing prices, with the current year labeled `(YTD)`.
+  - **Explained Technical Indicators:** SMA 20/50, RSI (14), and MACD with dynamic 3-part plain-English explanations (what it means, calculated result, and interpretation without buy/sell promises).
+  - **Basic Risk Analysis:** Typical daily price fluctuations, maximum historical decline from peak (drawdown), and largest single-day gain/loss.
+- **3. Financial Health:** Annual and Quarterly revenue, net profit/loss, total debt, total assets, profit margin, and growth percentages using actual fiscal reporting dates and reporting currencies, with beginner-friendly explanations.
+- **4. News Analysis & Evidence Verification:** Deduplicated recent headlines with publisher, publication date, article link, TextBlob wording tone, and transparent evidence checks (`Official confirmation found`, `Supported by multiple independent sources`, `Reported but not officially confirmed`, `Conflicting information found`, or `Unable to verify`).
+- **5. Compare Companies:** Side-by-side comparison of two selected companies across company metadata, normalized (base 100) historical returns, optional hypothetical historical illustration, financial health, news sentiment, and category-wise observations.
+- **6. Backtesting:** Preserved SMA 20/50 crossover long-only backtest with starting capital input, buy-and-hold comparison, dual-axis equity/price chart, and trade log.
 
 ---
 
@@ -118,12 +121,13 @@ pytest --cov-report=term-missing
 
 ```text
 Stock-analyzer/
-├── app.py              # Main Streamlit dashboard (tabs, sidebar controls, session state)
+├── app.py              # Main Streamlit dashboard (6 sections, sidebar search, session state, caching)
+├── analytics.py        # Plain-English financial/market analytics, risk, returns, comparison & summary helpers
 ├── backtest.py         # SMA crossover backtest engine and dual-axis Plotly chart
-├── fetch.py            # Centralized Yahoo Finance data-fetching layer with currency detection
+├── fetch.py            # Yahoo Finance data layer (search, overview, full/intraday history, statements, filings)
 ├── indicators.py       # Technical indicator formulas (SMA, Wilder's RSI, MACD)
-├── sentiment.py        # News sentiment analysis and headline polarity classification
-├── validation.py       # Reusable input sanitization and date range validation logic
+├── sentiment.py        # Multi-source news retrieval, TextBlob sentiment, and evidence verification
+├── validation.py       # Reusable input sanitization, ticker/date/OHLCV validation, and readiness checks
 ├── plot_indicators.py  # Standalone CLI script for plotting technical indicators
 ├── run_backtest.py     # Standalone CLI script for executing a quick backtest
 ├── requirements.txt    # Compatible dependency version ranges
@@ -131,11 +135,11 @@ Stock-analyzer/
 ├── .coveragerc         # Coverage configuration targeting production modules
 ├── .gitignore          # Git exclusions (.venv, *.csv, caches)
 ├── README.md           # Documentation and setup instructions
-├── test_app.py         # Tests for app input validation, UI interactions, and persistence
-├── test_backtest.py    # Tests for backtest logic, dual-axis figure, and serialization
-├── test_fetch.py       # Unit tests for market data fetching, fallbacks, and summaries
-├── test_indicators.py  # Tests for SMA, Wilder's RSI, MACD, and immutability
-└── test_sentiment.py   # Tests for headline parsing, sentiment scoring, and boundaries
+├── test_app.py         # Existing tests for input validation, UI interactions, and persistence
+├── test_backtest.py    # Existing tests for backtest logic, dual-axis figure, and serialization
+├── test_fetch.py       # Existing unit tests for market data fetching, search, and summaries
+├── test_indicators.py  # Existing tests for SMA, Wilder's RSI, MACD, and immutability
+└── test_sentiment.py   # Existing tests for headline parsing, sentiment scoring, and boundaries
 ```
 
 ---
@@ -151,13 +155,15 @@ The project includes layout plans for visual portfolio documentation. Genuine UI
 
 ## Limitations & Disclaimers
 
-- **Data Provider Dependency:** Company search, historical quotes, currency metadata, and news headlines depend entirely on Yahoo Finance availability (`yfinance`). Coverage, delisted tickers, newly listed stocks, rate limits, and delayed quotes vary by market and exchange.
+- **Data Provider Dependency:** Company search, historical quotes, company fundamentals, currency metadata, and Yahoo Finance news depend on Yahoo Finance availability (`yfinance`). Quotes may be delayed and are not guaranteed real-time.
+- **News & Evidence Verification Scope:** Public verification checks official company domains, SEC EDGAR filings (US/ADR filers only), and independent Google News RSS publishers within matching date windows. Automated checks cannot verify paywalled filings, regional exchange circulars outside SEC EDGAR, or full article body text; when verification feeds are unavailable or uncorroborated, the app honestly reports `Reported but not officially confirmed` or `Unable to verify`.
 - **Supported Markets:** Works with global equity exchanges indexed by Yahoo Finance, including Indian markets (`NSE` `.NS`, `BSE` `.BO`) and international exchanges (`NASDAQ`, `NYSE`, Tokyo `.T`, XETRA `.DE`, etc.). Search is filtered to `EQUITY` instruments.
 - **Minimum Data Requirements:** Newly listed stocks or narrow date ranges may not have enough trading days for all indicators (`SMA 20`: 20 days, `RSI 14`: 15 days, `MACD`: 26 days, `SMA 50`: 50 days, `Backtest`: 51 days). Supported sections render independently without fabricating missing values.
+- **Cross-Currency Comparisons:** Company comparisons normalize local-currency stock returns to base 100 and display financial values in each company's reporting currency without applying FX conversion.
 - **Long-Only Strategy:** The built-in crossover engine only executes long positions (holding 100% cash or 100% equity). It does not model short selling, leverage, or fractional rebalancing.
-- **Transaction Costs & Slippage:** Backtest calculations currently assume zero brokerage commissions, zero exchange fees, and execution exactly at the daily close price without slippage.
-- **Past Performance:** Historical backtesting results do not guarantee future market returns.
-- **NLP Sentiment Scope:** Headline sentiment is evaluated using TextBlob's lexical polarity dictionary; it does not account for complex financial jargon, sarcasm, or full article body text.
+- **Transaction Costs & Slippage:** Backtest calculations assume zero brokerage commissions, zero exchange fees, and execution at daily close prices without slippage.
+- **Past Performance & No Advice:** Historical returns and technical indicators do not guarantee future performance, and this application does not provide investment advice.
+- **NLP Sentiment Scope:** Headline sentiment is evaluated using TextBlob's lexical polarity dictionary on headline text only; it measures wording tone rather than factual truthfulness.
 
 ---
 

@@ -192,7 +192,9 @@ class TestStreamlitAppUI:
         at = AppTest.from_file("app.py", default_timeout=15)
         at.run()
         assert len(at.exception) == 0
-        assert len(at.info) >= 1
+        assert at.session_state["active_section"] == "🏢 Company Overview"
+        assert any("Understand companies. Invest with understanding." in m.value for m in at.markdown)
+        assert [t.placeholder for t in at.sidebar.text_input] == ["Company name or ticker"]
         assert at.session_state["analysis_data"] is None
         assert _run_btn(at).disabled is True
 
@@ -247,7 +249,7 @@ class TestStreamlitAppUI:
             assert len(at.exception) == 0
             assert at.session_state["selected_company"]["symbol"] == "INFY.NS"
             assert at.session_state["analysis_data"]["symbol"] == "INFY.NS"
-            assert any("INFY.NS" in s.value for s in at.subheader)
+            assert any("sa-company-header" in m.value and "INFY.NS" in m.value for m in at.markdown)
 
     def test_bse_selection_and_international_ticker_without_currency(self, sample_market_data):
         df, _ = sample_market_data
@@ -268,7 +270,7 @@ class TestStreamlitAppUI:
             _run_btn(at).click().run()
             assert len(at.exception) == 0
             assert at.session_state["analysis_data"]["currency"] is None
-            assert any("Currency: unavailable" in c.value for c in at.caption)
+            assert any("Trading currency unavailable" in c.value for c in at.caption)
 
     def test_no_matching_companies_message(self):
         with patch("fetch.search_stocks", return_value=[]):
@@ -280,13 +282,18 @@ class TestStreamlitAppUI:
             assert _run_btn(at).disabled is True
 
     def test_search_rate_limit_not_cached_and_manual_fallback_works(self, sample_market_data):
-        df, meta = sample_market_data
+        df, _ = sample_market_data
         with patch(
             "fetch.search_stocks",
-            side_effect=[ProviderRateLimitError("Rate limit reached."), [{"symbol": "7203.T", "name": "Toyota Motor Corp", "exchange": "Tokyo Stock Exchange", "exchange_code": "JPX", "quote_type": "EQUITY"}]],
-        ) as mock_search, patch("fetch.fetch_stock_data", return_value=(df, {"currency": "JPY", "symbol": "7203.T", "shortName": "Toyota", "exchange": "JPX"})), patch(
-            "sentiment.get_sentiment", return_value=pd.DataFrame()
-        ):
+            side_effect=[
+                ProviderRateLimitError("Rate limit reached."),
+                [{"symbol": "7203.T", "name": "Toyota Motor Corp", "exchange": "Tokyo Stock Exchange", "exchange_code": "JPX", "quote_type": "EQUITY"}],
+                [],
+            ],
+        ) as mock_search, patch(
+            "fetch.fetch_stock_data",
+            return_value=(df, {"currency": "JPY", "symbol": "7203.T", "shortName": "Toyota", "exchange": "JPX"}),
+        ), patch("sentiment.get_sentiment", return_value=pd.DataFrame()):
             at = AppTest.from_file("app.py", default_timeout=15)
             at.run()
             at.sidebar.text_input[0].input("7203.T")
@@ -298,14 +305,15 @@ class TestStreamlitAppUI:
             assert mock_search.call_count == 2
             assert at.session_state["selected_company"]["symbol"] == "7203.T"
 
-            # Also verify manual ticker fallback works independently
-            manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-            manual_cb.check().run()
-            manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-            manual_input.input("7203.T").run()
+            # Verify integrated single-search direct ticker fallback when search hits provider limit/empty on a fresh query
+            at.sidebar.text_input[0].set_value("6758.T").run()
+            _search_btn(at).click().run()
+            fallback_btn = next(b for b in at.sidebar.button if "Use exact ticker" in b.label and "6758.T" in b.label)
+            fallback_btn.click().run()
+            assert at.session_state["selected_company"]["symbol"] == "6758.T"
             assert _run_btn(at).disabled is False
             _run_btn(at).click().run()
-            assert at.session_state["analysis_data"]["symbol"] == "7203.T"
+            assert at.session_state["analysis_data"]["symbol"] == "6758.T"
             assert at.session_state["analysis_data"]["currency"] == "JPY"
 
     def test_switching_selected_company_prevents_stale_results(self, sample_market_data):
@@ -323,13 +331,13 @@ class TestStreamlitAppUI:
             _search_btn(at).click().run()
             at.sidebar.selectbox[0].select_index(0).run()  # Select AAPL
             _run_btn(at).click().run()
-            assert any("AAPL" in s.value for s in at.subheader)
+            assert any("sa-company-header" in m.value and "AAPL" in m.value for m in at.markdown)
 
             # Switch dropdown selection to MSFT without clicking Run Analysis
             at.sidebar.selectbox[0].select_index(1).run()
             assert len(at.warning) >= 1
             assert any("MSFT" in w.value for w in at.warning)
-            assert not any("Apple Inc. (AAPL)" in s.value for s in at.subheader)
+            assert not any("sa-section-banner" in m.value and "Company Overview" in m.value for m in at.markdown)
 
     def test_insufficient_historical_data_runs_supported_sections_independently(self):
         # Newly listed stock with 25 days: Price, SMA-20, RSI-14 work; SMA-50, MACD, Backtest explain limitation
@@ -353,93 +361,113 @@ class TestStreamlitAppUI:
                 "Sentiment": ["Positive"],
             }
         )
-        with patch("fetch.fetch_stock_data", return_value=(short_df, meta)), patch(
-            "sentiment.get_sentiment", return_value=sentiment_df
-        ):
+        newco_results = [
+            {"symbol": "NEWCO", "name": "NewCo Inc.", "exchange": "NASDAQ", "exchange_code": "NMS", "quote_type": "EQUITY"}
+        ]
+        with patch("fetch.search_stocks", return_value=newco_results), patch(
+            "fetch.fetch_stock_data", return_value=(short_df, meta)
+        ), patch("sentiment.get_sentiment", return_value=sentiment_df):
             at = AppTest.from_file("app.py", default_timeout=15)
             at.run()
-            manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-            manual_cb.check().run()
-            manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-            manual_input.input("NEWCO").run()
+            at.sidebar.text_input[0].input("NEWCO")
+            _search_btn(at).click().run()
             _run_btn(at).click().run()
 
             assert len(at.exception) == 0
             assert at.session_state["analysis_data"] is not None
-            # Analysis tab runs and explains SMA-50 / MACD shortage
+
+            # Navigate to Market & Stock Analysis -> explains SMA-50 / MACD shortage
+            at.radio[0].set_value("📈 Market & Stock Analysis").run()
             assert any("SMA (50) requires at least 50 trading days" in i.value for i in at.info)
-            # Backtest tab explains 51-day requirement without blocking Analysis or Sentiment
+
+            # Navigate to Backtesting -> explains 51-day requirement independently
+            at.radio[0].set_value("🧪 Backtesting").run()
             assert any("at least 51 trading days" in w.value for w in at.warning)
-            # Sentiment tab still runs independently!
+
+            # Navigate to News & Verification -> sentiment still runs independently
+            at.radio[0].set_value("📰 News & Verification").run()
             assert any("Overall Sentiment" in s.value for s in at.success)
 
     def test_news_provider_failure_does_not_block_dashboard(self, sample_market_data):
         df, meta = sample_market_data
-        with patch("fetch.fetch_stock_data", return_value=(df, meta)), patch(
-            "sentiment.get_sentiment", side_effect=ProviderTimeoutError("News request timed out.")
-        ):
+        aapl_results = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "exchange": "NASDAQ", "exchange_code": "NMS", "quote_type": "EQUITY"}
+        ]
+        with patch("fetch.search_stocks", return_value=aapl_results), patch(
+            "fetch.fetch_stock_data", return_value=(df, meta)
+        ), patch("sentiment.get_sentiment", side_effect=ProviderTimeoutError("News request timed out.")):
             at = AppTest.from_file("app.py", default_timeout=15)
             at.run()
-            manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-            manual_cb.check().run()
-            manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-            manual_input.input("AAPL").run()
+            at.sidebar.text_input[0].input("AAPL")
+            _search_btn(at).click().run()
             _run_btn(at).click().run()
 
             assert len(at.exception) == 0
-            assert any("AAPL" in s.value for s in at.subheader)
+            assert any("sa-company-header" in m.value and "AAPL" in m.value for m in at.markdown)
+
+            at.radio[0].set_value("📰 News & Verification").run()
             assert any("News sentiment unavailable" in w.value for w in at.warning)
 
     def test_failed_market_fetch_and_empty_data_clear_state(self):
-        with patch("fetch.fetch_stock_data", side_effect=ProviderTimeoutError("Timed out")):
+        aapl_results = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "exchange": "NASDAQ", "exchange_code": "NMS", "quote_type": "EQUITY"}
+        ]
+        with patch("fetch.search_stocks", return_value=aapl_results), patch(
+            "fetch.fetch_stock_data", side_effect=ProviderTimeoutError("Timed out")
+        ):
             at = AppTest.from_file("app.py", default_timeout=15)
             at.run()
-            manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-            manual_cb.check().run()
-            manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-            manual_input.input("AAPL").run()
+            at.sidebar.text_input[0].input("AAPL")
+            _search_btn(at).click().run()
             _run_btn(at).click().run()
             assert any("Timed out" in e.value for e in at.error)
             assert at.session_state["analysis_data"] is None
 
-        with patch("fetch.fetch_stock_data", return_value=(pd.DataFrame(), {})):
-            at = AppTest.from_file("app.py", default_timeout=15)
-            at.run()
-            manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-            manual_cb.check().run()
-            manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-            manual_input.input("INVALID999").run()
-            _run_btn(at).click().run()
-            assert any("No usable price data found" in e.value for e in at.error)
-            assert at.session_state["analysis_data"] is None
-
-    def test_app_invalid_date_stops_analysis(self):
-        at = AppTest.from_file("app.py", default_timeout=15)
-        at.run()
-        manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-        manual_cb.check().run()
-        manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-        manual_input.input("AAPL").run()
-
-        today = date.today()
-        yesterday = today - timedelta(days=1)
-        at.sidebar.date_input[1].set_value(today)
-        at.sidebar.date_input[0].set_value(yesterday)
-        _run_btn(at).click().run()
-        assert any("invalid date range" in e.value for e in at.error)
-        assert at.session_state["analysis_data"] is None
-
-    def test_app_initial_capital_recalculation(self, sample_market_data):
-        df, meta = sample_market_data
-        with patch("fetch.fetch_stock_data", return_value=(df, meta)), patch(
-            "sentiment.get_sentiment", return_value=pd.DataFrame()
+        # Invalid/nonexistent ticker via direct fallback must be rejected gracefully without accepting selection
+        with patch("fetch.search_stocks", return_value=[]), patch(
+            "fetch.fetch_stock_data", return_value=(pd.DataFrame(), {})
         ):
             at = AppTest.from_file("app.py", default_timeout=15)
             at.run()
-            manual_cb = next(c for c in at.sidebar.checkbox if "manual" in c.label.lower())
-            manual_cb.check().run()
-            manual_input = next(t for t in at.sidebar.text_input if "Manual" in t.label)
-            manual_input.input("AAPL").run()
+            at.sidebar.text_input[0].input("INVALID999")
+            _search_btn(at).click().run()
+            fb_btn = next(b for b in at.sidebar.button if "Use exact ticker" in b.label and "INVALID999" in b.label)
+            fb_btn.click().run()
+            assert at.session_state["selected_company"] is None
+            assert at.session_state["analysis_data"] is None
+            assert _run_btn(at).disabled is True
+            assert any("not a recognized or active" in e.value for e in at.sidebar.error)
+
+    def test_app_invalid_date_stops_analysis(self):
+        aapl_results = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "exchange": "NASDAQ", "exchange_code": "NMS", "quote_type": "EQUITY"}
+        ]
+        with patch("fetch.search_stocks", return_value=aapl_results):
+            at = AppTest.from_file("app.py", default_timeout=15)
+            at.run()
+            at.sidebar.text_input[0].input("AAPL")
+            _search_btn(at).click().run()
+
+            today = date.today()
+            yesterday = today - timedelta(days=1)
+            at.sidebar.date_input[1].set_value(today)
+            at.sidebar.date_input[0].set_value(yesterday)
+            _run_btn(at).click().run()
+            assert any("invalid date range" in e.value for e in at.error)
+            assert at.session_state["analysis_data"] is None
+
+    def test_app_initial_capital_recalculation(self, sample_market_data):
+        df, meta = sample_market_data
+        aapl_results = [
+            {"symbol": "AAPL", "name": "Apple Inc.", "exchange": "NASDAQ", "exchange_code": "NMS", "quote_type": "EQUITY"}
+        ]
+        with patch("fetch.search_stocks", return_value=aapl_results), patch(
+            "fetch.fetch_stock_data", return_value=(df, meta)
+        ), patch("sentiment.get_sentiment", return_value=pd.DataFrame()):
+            at = AppTest.from_file("app.py", default_timeout=15)
+            at.run()
+            at.sidebar.text_input[0].input("AAPL")
+            _search_btn(at).click().run()
             _run_btn(at).click().run()
             assert at.session_state["analysis_data"]["initial_capital"] == 100000.0
 
@@ -447,3 +475,6 @@ class TestStreamlitAppUI:
             assert len(at.exception) == 0
             assert at.session_state["analysis_data"]["initial_capital"] == 50000.0
             assert at.session_state["analysis_data"]["metrics"]["initial_capital"] == 50000.0
+
+            at.radio[0].set_value("🧪 Backtesting").run()
+            assert any(m.label == "Starting Capital" and "50,000.00" in m.value for m in at.metric)
