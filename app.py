@@ -4,6 +4,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+from streamlit_searchbox import st_searchbox
 
 from analytics import (
     analyze_financial_statements,
@@ -19,11 +20,14 @@ from analytics import (
 )
 from backtest import DEFAULT_INITIAL_CAPITAL, plot_backtest, run_backtest
 from fetch import (
+    MARKET_INDICES,
     DataProviderError,
     fetch_company_overview,
     fetch_financial_statements,
     fetch_full_history,
+    fetch_index_history,
     fetch_intraday_session,
+    fetch_market_indices_snapshot,
     fetch_sec_filings,
     fetch_stock_data,
     search_stocks,
@@ -32,6 +36,7 @@ from indicators import add_macd, add_rsi, add_sma
 from sentiment import (
     NEGATIVE_THRESHOLD,
     POSITIVE_THRESHOLD,
+    fetch_market_news,
     fetch_news_and_verification,
     get_sentiment,
     get_sentiment_summary,
@@ -40,18 +45,18 @@ from ui_theme import (
     COLOR_NEGATIVE,
     COLOR_POSITIVE,
     COLOR_PRIMARY,
+    COLOR_TEAL,
     COLOR_WARNING,
-    SECTION_ACCENTS,
+    GLOSSARY_TERMS,
+    SEARCHBOX_STYLE_OVERRIDES,
     badge_html,
     inject_global_styles,
     render_app_header,
-    render_callout,
-    render_feature_card,
-    render_getting_started_guide,
-    render_glossary_expander,
+    render_glossary_control,
+    render_index_card,
+    render_market_welcome_banner,
     render_rsi_scale_bar,
     render_section_header,
-    render_welcome_banner,
     style_plotly_figure,
 )
 from validation import (
@@ -63,44 +68,21 @@ from validation import (
     validate_ticker_format,
 )
 
-# Configure page layout and visual identity (sidebar expanded on startup)
 st.set_page_config(
     page_title="Stock Analyzer",
     layout="wide",
-    page_icon="📈",
     initial_sidebar_state="expanded",
 )
 inject_global_styles()
 
 SECTION_OPTIONS = [
-    "🏢 Company Overview",
-    "📈 Market & Stock Analysis",
-    "💼 Financial Health",
-    "📰 News & Verification",
-    "⚖️ Compare Companies",
-    "🧪 Backtesting",
+    "Company Overview",
+    "Market Analysis",
+    "Financial Health",
+    "News",
+    "Compare Companies",
+    "Backtesting",
 ]
-
-SECTION_SUMMARIES = {
-    "🏢 Company Overview": (
-        "Understand what the company does, its size, market status, and an overall summary of strengths and risks."
-    ),
-    "📈 Market & Stock Analysis": (
-        "Explore live share prices, multi-year growth charts, trading activity, price fluctuations, and technical indicators."
-    ),
-    "💼 Financial Health": (
-        "Check revenue, net profit, profit margin, assets, and total debt across recent annual or quarterly reports."
-    ),
-    "📰 News & Verification": (
-        "Read recent news headlines, see their positive/negative wording tone, and check independent supporting evidence."
-    ),
-    "⚖️ Compare Companies": (
-        "Place any two companies side by side to compare growth charts, business fundamentals, and news tone."
-    ),
-    "🧪 Backtesting": (
-        "Test how a simple moving-average crossover rule would have performed on historical prices (educational only)."
-    ),
-}
 
 
 def _format_company_option(item: dict) -> str:
@@ -118,7 +100,7 @@ def _format_money(value: float | None, currency: str | None) -> str:
 
 
 def _pill_selector(label: str, options: list[str], default: str, key: str) -> str:
-    """Uses st.segmented_control when available (Streamlit >=1.40), with horizontal radio fallback."""
+    """Renders compact segmented controls when available, falling back cleanly to horizontal radio."""
     if hasattr(st, "segmented_control"):
         val = st.segmented_control(label, options=options, default=default, key=key)
         return val if val in options else default
@@ -126,52 +108,81 @@ def _pill_selector(label: str, options: list[str], default: str, key: str) -> st
     return st.radio(label, options=options, index=idx, horizontal=True, key=key)
 
 
-# --- Cached Fetch Helpers (exceptions are never cached) ---
+def _nav_to(section_name: str) -> None:
+    """Switches the active navigation section cleanly via callback."""
+    if section_name in SECTION_OPTIONS:
+        st.session_state["active_section"] = section_name
+
+
+def _toggle_landing_glossary() -> None:
+    """Toggles the inline landing glossary drawer cleanly via callback."""
+    st.session_state["landing_glossary_open"] = not st.session_state.get("landing_glossary_open", False)
+
+
+# --- Cached Provider Wrappers (exceptions propagate and are never cached) ---
 @st.cache_data(show_spinner=False, ttl=300)
 def cached_search_stocks(query: str):
-    """Caches equity search results keyed by normalized search query."""
+    """Caches equity search results keyed by normalized query string."""
     return search_stocks(query)
+
+
+@st.cache_data(show_spinner=False, ttl=180)
+def cached_market_indices_snapshot():
+    """Caches benchmark market index snapshots."""
+    return fetch_market_indices_snapshot()
+
+
+@st.cache_data(show_spinner=False, ttl=180)
+def cached_index_history(symbol: str, period: str):
+    """Caches historical or intraday benchmark index series."""
+    return fetch_index_history(symbol, period=period)
+
+
+@st.cache_data(show_spinner=False, ttl=300)
+def cached_market_news():
+    """Caches recent broad market news headlines."""
+    return fetch_market_news()
 
 
 @st.cache_data(show_spinner=False, ttl=300)
 def cached_fetch_data(ticker_symbol: str, start_d: date, end_d: date):
-    """Caches custom-range market data retrieval keyed by ticker and date range."""
+    """Caches date-bounded OHLCV data retrieval keyed by ticker and window."""
     return fetch_stock_data(ticker_symbol, start=start_d, end=end_d)
 
 
 @st.cache_data(show_spinner=False, ttl=300)
 def cached_fetch_full_history(ticker_symbol: str):
-    """Caches full dividend-adjusted daily history for period returns, indicators, and charts."""
+    """Caches full dividend-adjusted daily history."""
     return fetch_full_history(ticker_symbol)
 
 
 @st.cache_data(show_spinner=False, ttl=120)
 def cached_fetch_intraday(ticker_symbol: str):
-    """Caches 15-minute intraday bars for the latest trading session (1D view)."""
+    """Caches 15-minute intraday bars for the latest session (1D view)."""
     return fetch_intraday_session(ticker_symbol)
 
 
 @st.cache_data(show_spinner=False, ttl=180)
 def cached_fetch_overview(ticker_symbol: str):
-    """Caches company overview metadata and latest quote fields."""
+    """Caches company profile and latest quote fields."""
     return fetch_company_overview(ticker_symbol)
 
 
 @st.cache_data(show_spinner=False, ttl=600)
 def cached_fetch_financials(ticker_symbol: str):
-    """Caches annual and quarterly financial statements."""
+    """Caches annual and quarterly accounting statements."""
     return fetch_financial_statements(ticker_symbol)
 
 
 @st.cache_data(show_spinner=False, ttl=600)
 def cached_fetch_sec_filings(ticker_symbol: str):
-    """Caches SEC EDGAR filings list for US/ADR companies."""
+    """Caches SEC EDGAR filings for US/ADR listings."""
     return fetch_sec_filings(ticker_symbol)
 
 
 @st.cache_data(show_spinner=False, ttl=300)
 def cached_sentiment_data(ticker_symbol: str):
-    """Caches basic Yahoo Finance news sentiment; provider errors propagate and are not cached."""
+    """Caches basic Yahoo Finance news sentiment; provider errors propagate uncached."""
     return get_sentiment(ticker_symbol, raise_errors=True)
 
 
@@ -194,16 +205,184 @@ def cached_news_verification(
     )
 
 
+def _verify_direct_ticker(prefix: str, symbol: str) -> None:
+    """Validates a direct ticker against Yahoo Finance market data before marking it as selected."""
+    cleaned = clean_ticker_input(symbol)
+    is_fmt_valid, fmt_err = validate_ticker_format(cleaned)
+    if not is_fmt_valid:
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = fmt_err
+        return
+
+    try:
+        probe_df, probe_meta = fetch_stock_data(cleaned, period="1mo")
+        has_valid_ohlcv, ohlcv_err = validate_ohlcv_dataframe(probe_df)
+    except DataProviderError as exc:
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = f"Unable to verify '{cleaned}' with Yahoo Finance: {exc}"
+        return
+    except Exception:
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = f"Unable to verify '{cleaned}' right now. Please try again."
+        return
+
+    if not has_valid_ohlcv:
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = (
+            f"'{cleaned}' is not a recognized or active Yahoo Finance stock symbol ({ohlcv_err})."
+        )
+        return
+
+    st.session_state[f"{prefix}_direct_company"] = {
+        "symbol": cleaned,
+        "name": probe_meta.get("shortName") or cleaned,
+        "exchange": probe_meta.get("exchange") or "Direct Ticker",
+    }
+    st.session_state[f"{prefix}_direct_error"] = None
+
+
+def _company_autocomplete(
+    prefix: str,
+    placeholder: str = "Company or ticker",
+    label: str | None = None,
+    in_sidebar: bool = True,
+) -> dict | None:
+    """Debounced dynamic equity search with Yahoo Finance suggestions and validated exact-ticker fallback."""
+    for suffix, default_val in [
+        ("results", []),
+        ("last_query", ""),
+        ("performed", False),
+        ("error", None),
+        ("direct_company", None),
+        ("direct_error", None),
+    ]:
+        k = f"{prefix}_{suffix}"
+        if k not in st.session_state:
+            st.session_state[k] = default_val
+
+    box_key = f"{prefix}_searchbox"
+    container = st.sidebar if in_sidebar else st
+
+    def _search_fn(searchterm: str) -> list[tuple[str, dict]]:
+        cleaned = clean_search_query(searchterm)
+        st.session_state[f"{prefix}_last_query"] = cleaned
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = None
+        if box_key in st.session_state:
+            st.session_state[box_key]["result"] = None
+
+        if len(cleaned) < 2:
+            st.session_state[f"{prefix}_results"] = []
+            st.session_state[f"{prefix}_error"] = None
+            st.session_state[f"{prefix}_performed"] = False
+            return []
+
+        try:
+            results = cached_search_stocks(cleaned)
+            st.session_state[f"{prefix}_results"] = results
+            st.session_state[f"{prefix}_error"] = None
+            st.session_state[f"{prefix}_performed"] = True
+            return [(_format_company_option(item), item) for item in results]
+        except DataProviderError as exc:
+            st.session_state[f"{prefix}_results"] = []
+            st.session_state[f"{prefix}_error"] = str(exc)
+            st.session_state[f"{prefix}_performed"] = True
+            return []
+        except Exception:
+            st.session_state[f"{prefix}_results"] = []
+            st.session_state[f"{prefix}_error"] = "Unable to search Yahoo Finance right now. Please try again."
+            st.session_state[f"{prefix}_performed"] = True
+            return []
+
+    def _reset_fn() -> None:
+        st.session_state[f"{prefix}_results"] = []
+        st.session_state[f"{prefix}_last_query"] = ""
+        st.session_state[f"{prefix}_performed"] = False
+        st.session_state[f"{prefix}_error"] = None
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = None
+
+    def _submit_fn(_val) -> None:
+        st.session_state[f"{prefix}_direct_company"] = None
+        st.session_state[f"{prefix}_direct_error"] = None
+
+    searchbox_kwargs = dict(
+        placeholder=placeholder,
+        label=label,
+        default=None,
+        clear_on_submit=False,
+        edit_after_submit="option",
+        debounce=450,
+        min_execution_time=0,
+        style_overrides=SEARCHBOX_STYLE_OVERRIDES,
+        reset_function=_reset_fn,
+        submit_function=_submit_fn,
+        key=box_key,
+    )
+    if in_sidebar:
+        with st.sidebar:
+            selected = st_searchbox(_search_fn, **searchbox_kwargs)
+    else:
+        selected = st_searchbox(_search_fn, **searchbox_kwargs)
+
+    last_q = st.session_state[f"{prefix}_last_query"]
+    results = st.session_state[f"{prefix}_results"]
+    err_msg = st.session_state[f"{prefix}_error"]
+    performed = st.session_state[f"{prefix}_performed"]
+
+    if selected is None and performed:
+        if err_msg:
+            container.error(err_msg)
+            if container.button("Retry search", key=f"{prefix}_retry_btn", width="stretch"):
+                if box_key in st.session_state:
+                    st.session_state[box_key]["search"] = ""
+                fresh_results = _search_fn(last_q)
+                if box_key in st.session_state:
+                    st.session_state[box_key]["search"] = last_q
+                    st.session_state[box_key]["options_js"] = [
+                        {"label": lbl, "value": i} for i, (lbl, _) in enumerate(fresh_results)
+                    ]
+                    st.session_state[box_key]["options_py"] = [val for _, val in fresh_results]
+                st.rerun()
+        elif not results:
+            container.info(f"No matching equities found for '{last_q}'.")
+
+    direct_company = st.session_state.get(f"{prefix}_direct_company")
+    candidate_ticker = clean_ticker_input(last_q)
+    is_candidate_valid, _ = validate_ticker_format(candidate_ticker)
+    exact_in_results = any(item["symbol"].upper() == candidate_ticker for item in results)
+
+    if selected is None and performed:
+        should_offer_direct = bool(
+            is_candidate_valid and (err_msg or not results or ("." in candidate_ticker and not exact_in_results))
+        )
+        if should_offer_direct and direct_company is None:
+            container.button(
+                f"Use exact ticker '{candidate_ticker}'",
+                key=f"{prefix}_direct_btn",
+                width="stretch",
+                on_click=_verify_direct_ticker,
+                args=(prefix, candidate_ticker),
+                help="Verify and select this exact Yahoo Finance ticker symbol.",
+            )
+        elif not results and not is_candidate_valid:
+            container.caption("Enter a valid company name or ticker format (e.g., AAPL, RELIANCE.NS).")
+
+    if st.session_state.get(f"{prefix}_direct_error"):
+        container.error(st.session_state[f"{prefix}_direct_error"])
+
+    return selected if isinstance(selected, dict) else direct_company
+
+
 def _run_full_company_analysis(
     active_company: dict,
     start_date: date,
     end_date: date,
     initial_capital: float,
 ) -> dict | None:
-    """Fetches and computes all sections for a selected company, isolating non-critical failures."""
+    """Fetches and computes all sections for the selected company, isolating non-critical failures."""
     active_symbol = active_company["symbol"]
 
-    # Step 1: Primary OHLCV check (for selected range & backtest compatibility)
     try:
         raw_df, metadata = cached_fetch_data(active_symbol, start_date, end_date)
     except DataProviderError as exc:
@@ -227,7 +406,6 @@ def _run_full_company_analysis(
         )
         return None
 
-    # Step 2: Overview, full dividend-adjusted history, statements, and filings (non-blocking)
     overview = {
         "symbol": active_symbol,
         "name": active_company["name"],
@@ -252,7 +430,6 @@ def _run_full_company_analysis(
     if (not overview.get("exchange") or overview.get("exchange") == "Direct Ticker") and metadata.get("exchange"):
         overview["exchange"] = metadata["exchange"]
 
-    # Preserve currency extracted by fetch_stock_data (None if unavailable)
     currency = metadata.get("currency")
     overview["currency"] = currency
 
@@ -270,7 +447,6 @@ def _run_full_company_analysis(
 
     analysis_base_df = full_df if not full_df.empty else raw_df
 
-    # Step 3: Check observation readiness & compute technical indicators on full history
     readiness = check_analysis_readiness(raw_df)
     full_readiness = check_analysis_readiness(analysis_base_df)
     working_df = analysis_base_df.copy()
@@ -300,7 +476,6 @@ def _run_full_company_analysis(
         except Exception as exc:
             indicator_errors["macd"] = str(exc)
 
-    # Step 4: Run preserved SMA 20/50 Crossover Backtest independently on selected range
     bt_error = None
     portfolio_df, trade_df, bt_processed_df, metrics = None, None, None, None
     if not readiness["backtest"]:
@@ -318,7 +493,6 @@ def _run_full_company_analysis(
         except Exception as e:
             bt_error = str(e)
 
-    # Step 5: Financial statements (Annual & Quarterly)
     financials = {"currency": overview.get("financial_currency") or currency}
     try:
         financials = cached_fetch_financials(active_symbol)
@@ -339,7 +513,6 @@ def _run_full_company_analysis(
         is_quarterly=True,
     )
 
-    # Step 6: News Sentiment & Evidence Verification
     sentiment_error = None
     try:
         sentiment_df = cached_sentiment_data(active_symbol)
@@ -412,7 +585,6 @@ def _run_full_company_analysis(
     else:
         verified_df = pd.DataFrame()
 
-    # Precompute analytics summaries
     period_returns_df = calculate_period_returns(analysis_base_df)
     yearly_perf_df = calculate_yearly_performance(analysis_base_df)
     indicator_explanations = explain_indicators(working_df, full_readiness)
@@ -434,11 +606,14 @@ def _run_full_company_analysis(
         "exchange": overview.get("exchange") or active_company["exchange"],
         "start_date": start_date,
         "end_date": end_date,
+        "bt_start_date": start_date,
+        "bt_end_date": end_date,
         "initial_capital": float(initial_capital),
         "currency": currency,
         "fin_currency": fin_currency,
         "overview": overview,
         "raw_df": raw_df,
+        "bt_raw_df": raw_df,
         "full_df": analysis_base_df,
         "working_df": working_df,
         "price_adjustment": price_adjustment,
@@ -464,111 +639,208 @@ def _run_full_company_analysis(
     }
 
 
-def _render_company_picker_inline(prefix: str, default_company: dict | None = None) -> dict | None:
-    """Reusable search & selection widget for comparing two companies."""
-    label_suffix = "A" if prefix.endswith("a") else "B"
-    if f"{prefix}_results" not in st.session_state:
-        st.session_state[f"{prefix}_results"] = []
-    if f"{prefix}_searched" not in st.session_state:
-        st.session_state[f"{prefix}_searched"] = False
-    if f"{prefix}_selected" not in st.session_state:
-        st.session_state[f"{prefix}_selected"] = default_company
-    if f"{prefix}_select_box" not in st.session_state:
-        st.session_state[f"{prefix}_select_box"] = (
-            _format_company_option(default_company) if default_company else None
-        )
+def _extract_header_snapshot(stored_payload: dict) -> tuple[float | None, float | None, float | None, str]:
+    """Extracts latest price, previous close, % change, and formatted price label from stored payload."""
+    ov = stored_payload["overview"]
+    fdf = stored_payload["full_df"]
+    curr = stored_payload["currency"]
 
-    with st.form(f"{prefix}_search_form", border=False):
-        q = st.text_input(
-            f"Search Company {label_suffix}",
-            placeholder="Company name or ticker, e.g., Infosys, Apple, Reliance",
-            key=f"{prefix}_query",
-        )
-        submitted = st.form_submit_button("Search", width="stretch")
+    latest_px = ov.get("current_price")
+    if latest_px is None and not fdf.empty:
+        latest_px = float(fdf["Close"].iloc[-1])
 
-    if submitted:
-        cleaned = clean_search_query(q)
-        if not cleaned:
-            st.warning("Please enter a company name or ticker symbol.")
-        else:
-            with st.spinner(f"Searching for '{cleaned}'..."):
-                try:
-                    res = cached_search_stocks(cleaned)
-                    st.session_state[f"{prefix}_results"] = res
-                    st.session_state[f"{prefix}_searched"] = True
-                    if len(res) == 1 and res[0]["symbol"].upper() == cleaned.upper():
-                        st.session_state[f"{prefix}_selected"] = res[0]
-                        st.session_state[f"{prefix}_select_box"] = _format_company_option(res[0])
+    prev_px = ov.get("previous_close")
+    if prev_px is None and len(fdf) >= 2:
+        prev_px = float(fdf["Close"].iloc[-2])
+
+    change_pct = None
+    if latest_px is not None and prev_px and prev_px > 0:
+        change_pct = ((latest_px - prev_px) / prev_px) * 100.0
+
+    return latest_px, prev_px, change_pct, _format_money(latest_px, curr)
+
+
+def _render_market_landing_dashboard() -> None:
+    """Renders the colorful live market overview landing page before a company is analyzed."""
+    render_market_welcome_banner()
+
+    # Market Snapshot Header + Refresh
+    hdr_col, ref_col = st.columns([5.2, 1.2])
+    with hdr_col:
+        st.markdown("### Global Market Snapshot")
+    with ref_col:
+        if st.button("Refresh Market", key="refresh_market_btn", width="stretch"):
+            cached_market_indices_snapshot.clear()
+            cached_index_history.clear()
+            cached_market_news.clear()
+            st.rerun()
+
+    snapshots = cached_market_indices_snapshot()
+    idx_cols = st.columns(4)
+    for idx_num, (col, entry) in enumerate(zip(idx_cols, snapshots)):
+        with col:
+            render_index_card(entry, idx_num)
+
+    if not any(item.get("available") for item in snapshots):
+        st.warning("Live market index quotes are temporarily unavailable. You can still search and analyze any company in the sidebar.")
+
+    # Interactive Market Chart (left) + Recent Market Headlines (right)
+    left_col, right_col = st.columns([1.45, 1.0])
+
+    with left_col:
+        with st.container(border=True):
+            st.markdown("### Market Performance")
+            c_idx, c_per = st.columns([1.3, 1.4])
+            index_map = {f"{name} ({sym})": sym for name, sym in MARKET_INDICES}
+            with c_idx:
+                chosen_label = st.selectbox(
+                    "Market Index",
+                    options=list(index_map.keys()),
+                    key="landing_index_select",
+                )
+            with c_per:
+                idx_period = _pill_selector(
+                    "Period",
+                    options=["1D", "1W", "1M", "1Y"],
+                    default="1M",
+                    key="landing_index_period",
+                )
+
+            chosen_sym = index_map[chosen_label]
+            try:
+                hist_df = cached_index_history(chosen_sym, idx_period)
+            except Exception:
+                hist_df = pd.DataFrame()
+
+            if hist_df is not None and not hist_df.empty:
+                start_v = float(hist_df["Close"].iloc[0])
+                end_v = float(hist_df["Close"].iloc[-1])
+                line_color = COLOR_PRIMARY if end_v >= start_v else COLOR_NEGATIVE
+                fill_color = "rgba(79, 70, 229, 0.12)" if end_v >= start_v else "rgba(220, 38, 38, 0.10)"
+
+                fig_idx = go.Figure(
+                    go.Scatter(
+                        x=hist_df.index,
+                        y=hist_df["Close"],
+                        mode="lines",
+                        name=chosen_label,
+                        line=dict(color=line_color, width=2.2),
+                        fill="tozeroy",
+                        fillcolor=fill_color,
+                    )
+                )
+                style_plotly_figure(fig_idx, title=f"{chosen_label} · {idx_period}", height=320)
+                fig_idx.update_yaxes(title_text="Index Level")
+                fig_idx.update_xaxes(title_text="Date")
+                st.plotly_chart(fig_idx, width="stretch", config={"displaylogo": False})
+            else:
+                st.info(f"Historical {idx_period} chart data is currently unavailable for {chosen_label}.")
+
+    with right_col:
+        with st.container(border=True):
+            st.markdown("### Recent Market Headlines")
+            headlines = cached_market_news()
+            if not headlines:
+                st.info("Recent market headlines are temporarily unavailable.")
+            else:
+                for item in headlines[:6]:
+                    title = item["Headline"]
+                    link = item.get("Link")
+                    pub = item.get("Publisher") or "Market News"
+                    dt_txt = item.get("Published") or "Date unavailable"
+                    if link:
+                        st.markdown(f"**[{title}]({link})**")
                     else:
-                        st.session_state[f"{prefix}_selected"] = None
-                        st.session_state[f"{prefix}_select_box"] = None
-                except DataProviderError as exc:
-                    st.error(str(exc))
+                        st.markdown(f"**{title}**")
+                    st.caption(f"{pub} · {dt_txt}")
 
-    results = st.session_state[f"{prefix}_results"]
-    if results:
-        opt_map = {_format_company_option(item): item for item in results}
-        if st.session_state.get(f"{prefix}_select_box") not in opt_map:
-            st.session_state[f"{prefix}_select_box"] = None
-        chosen = st.selectbox(
-            "Select matching listing",
-            options=list(opt_map.keys()),
-            key=f"{prefix}_select_box",
-            placeholder="Choose company and exchange...",
+    # Meaningful Quick Actions (No dummy company search buttons)
+    st.markdown("### Quick Actions")
+    qa1, qa2, qa3 = st.columns(3)
+    with qa1:
+        st.button(
+            "Compare Companies",
+            key="qa_compare_btn",
+            width="stretch",
+            on_click=_nav_to,
+            args=("Compare Companies",),
         )
-        st.session_state[f"{prefix}_selected"] = opt_map.get(chosen) if chosen else None
-    elif st.session_state.get(f"{prefix}_searched"):
-        st.info("No matching equities found on Yahoo Finance. Try another company name or ticker.")
+    with qa2:
+        st.button(
+            "Explore Market Analysis",
+            key="qa_market_btn",
+            width="stretch",
+            on_click=_nav_to,
+            args=("Market Analysis",),
+        )
+    with qa3:
+        st.button(
+            "Financial Glossary",
+            key="qa_glossary_btn",
+            width="stretch",
+            on_click=_toggle_landing_glossary,
+        )
 
-    return st.session_state.get(f"{prefix}_selected")
+    if st.session_state.get("landing_glossary_open"):
+        with st.container(border=True):
+            term = st.selectbox(
+                "Select a Financial Term",
+                options=list(GLOSSARY_TERMS.keys()),
+                key="landing_glossary_select",
+            )
+            st.write(GLOSSARY_TERMS[term])
 
 
-def _render_compare_companies_tab(primary_company: dict | None = None):
-    """Renders Feature 5: Side-by-side comparison of two companies."""
+def _render_compare_companies(primary_company: dict | None = None) -> None:
+    """Renders side-by-side comparison using the unified autocomplete search component."""
     render_section_header(
-        "⚖️",
-        "Compare Two Companies",
-        "Search and select two companies to compare business profile, normalized historical growth, financial health, and news sentiment.",
-        section_name="Compare Companies",
-    )
-    render_callout(
-        "What does this comparison tell me?",
-        "Comparing two stocks side by side highlights differences in scale, business growth, price swings, and media tone. "
-        "Charts normalize both stocks to 100 at the start date so returns can be compared fairly even if share prices differ.",
-        accent_color=SECTION_ACCENTS["Compare Companies"],
+        "Compare Companies",
+        "Compare business profiles, normalized historical growth, financial health, and recent news tone.",
     )
 
     col_a, col_b = st.columns(2)
     with col_a:
         with st.container(border=True):
             st.markdown("#### Company A")
-            comp_a = _render_company_picker_inline("compare_a", default_company=primary_company)
-            if comp_a:
+            comp_a = _company_autocomplete(
+                "compare_a",
+                placeholder="Company or ticker",
+                in_sidebar=False,
+            )
+            if comp_a is None and primary_company is not None:
+                comp_a = primary_company
+                st.caption(f"Using analyzed company: {primary_company['name']} ({primary_company['symbol']})")
+            elif comp_a is not None:
                 st.markdown(
-                    badge_html(f"Selected: {comp_a['name']} ({comp_a['symbol']})", "info"),
+                    badge_html(f"{comp_a['name']} ({comp_a['symbol']}) · {comp_a['exchange']}", "info"),
                     unsafe_allow_html=True,
                 )
+
     with col_b:
         with st.container(border=True):
             st.markdown("#### Company B")
-            comp_b = _render_company_picker_inline("compare_b", default_company=None)
-            if comp_b:
+            comp_b = _company_autocomplete(
+                "compare_b",
+                placeholder="Company or ticker",
+                in_sidebar=False,
+            )
+            if comp_b is not None:
                 st.markdown(
-                    badge_html(f"Selected: {comp_b['name']} ({comp_b['symbol']})", "warning"),
+                    badge_html(f"{comp_b['name']} ({comp_b['symbol']}) · {comp_b['exchange']}", "teal"),
                     unsafe_allow_html=True,
                 )
 
     c_ctrl1, c_ctrl2 = st.columns([2, 1])
     with c_ctrl1:
         cmp_period = _pill_selector(
-            "Comparison Time Period",
+            "Comparison Period",
             options=["1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y"],
             default="1Y",
             key="compare_period_radio",
         )
     with c_ctrl2:
         hypo_amount = st.number_input(
-            "Hypothetical Starting Amount (Historical Illustration)",
+            "Hypothetical Starting Amount",
             min_value=0.0,
             max_value=10000000.0,
             value=10000.0,
@@ -582,7 +854,7 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
         return
 
     if comp_a["symbol"] == comp_b["symbol"]:
-        st.warning("Company A and Company B are the same stock. Pick two different stocks for a meaningful comparison.")
+        st.warning("Company A and Company B are the same listing. Select two different stocks.")
         return
 
     with st.spinner(f"Loading comparison data for {comp_a['symbol']} and {comp_b['symbol']}..."):
@@ -633,10 +905,8 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
     fin_curr_a = fin_a_raw.get("currency") or curr_a
     fin_curr_b = fin_b_raw.get("currency") or curr_b
 
-    # A. Company Information Comparison
-    st.markdown("### 1. Company Profile Comparison")
-    same_trading_curr = bool(curr_a and curr_b and curr_a == curr_b)
-    if not same_trading_curr:
+    st.markdown("### Company Profile")
+    if not (curr_a and curr_b and curr_a == curr_b):
         st.info(
             f"Note: {name_a} trades in `{curr_a or 'Unavailable'}` and {name_b} trades in `{curr_b or 'Unavailable'}`. "
             "Absolute monetary values and local-currency returns are not converted across currencies."
@@ -658,17 +928,15 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
     )
     st.dataframe(info_table, width="stretch", hide_index=True)
 
-    # B. Historical Stock Performance Comparison
-    st.markdown("### 2. Normalized Historical Stock Performance (Start = 100)")
+    st.markdown("### Normalized Historical Performance (Start = 100)")
     comp_res = compute_normalized_comparison(df_a, df_b, cmp_period, hypo_amount if hypo_amount > 0 else None)
     if not comp_res.get("available"):
         st.warning(comp_res.get("reason", "Historical comparison unavailable."))
     else:
         st.caption(
-            f"Comparing {comp_res['overlapping_days']} overlapping trading days ({comp_res['start_date']} to {comp_res['end_date']}) "
-            "using dividend-adjusted local-currency closing prices indexed to 100."
+            f"{comp_res['overlapping_days']} overlapping trading days ({comp_res['start_date']} to {comp_res['end_date']}) "
+            "using dividend-adjusted closing prices indexed to 100."
         )
-
         fig_cmp = go.Figure()
         fig_cmp.add_trace(
             go.Scatter(
@@ -683,33 +951,32 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
                 x=comp_res["norm_df"].index,
                 y=comp_res["norm_df"]["B"],
                 name=f"{name_b} ({comp_b['symbol']})",
-                line=dict(color="#EA580C", width=2.2),
+                line=dict(color=COLOR_TEAL, width=2.2),
             )
         )
-        style_plotly_figure(fig_cmp, title=f"Relative Performance (Base 100 • {cmp_period})", height=400)
+        style_plotly_figure(fig_cmp, title=f"Relative Performance ({cmp_period})", height=380)
         fig_cmp.update_yaxes(title_text="Indexed Value (Start = 100)")
         fig_cmp.update_xaxes(title_text="Date")
-        st.plotly_chart(fig_cmp, width="stretch")
+        st.plotly_chart(fig_cmp, width="stretch", config={"displaylogo": False})
 
         m1, m2, m3, m4 = st.columns(4)
         m1.metric(f"{comp_a['symbol']} Return ({cmp_period})", f"{comp_res['return_a']:+.2f}%")
         m2.metric(f"{comp_b['symbol']} Return ({cmp_period})", f"{comp_res['return_b']:+.2f}%")
         ra_dd = comp_res["risk_a"].get("max_drawdown_pct")
         rb_dd = comp_res["risk_b"].get("max_drawdown_pct")
-        m3.metric(f"{comp_a['symbol']} Max Decline", f"{ra_dd:.2f}%" if ra_dd is not None else "N/A")
-        m4.metric(f"{comp_b['symbol']} Max Decline", f"{rb_dd:.2f}%" if rb_dd is not None else "N/A")
+        m3.metric(f"{comp_a['symbol']} Max Drawdown", f"{ra_dd:.2f}%" if ra_dd is not None else "N/A")
+        m4.metric(f"{comp_b['symbol']} Max Drawdown", f"{rb_dd:.2f}%" if rb_dd is not None else "N/A")
 
         if comp_res.get("hypothetical"):
             hyp = comp_res["hypothetical"]
             st.info(
-                f"**Historical Illustration (Not a Future Prediction):** Starting with {hyp['start']:,.2f} units "
-                f"in each stock's local currency on {comp_res['start_date']}, {comp_a['symbol']} would be "
-                f"**{curr_a or ''} {hyp['end_a']:,.2f}** ({comp_res['return_a']:+.2f}%) and {comp_b['symbol']} would be "
-                f"**{curr_b or ''} {hyp['end_b']:,.2f}** ({comp_res['return_b']:+.2f}%) by {comp_res['end_date']}."
+                f"**Historical Illustration:** Starting with {hyp['start']:,.2f} units in each stock's local currency "
+                f"on {comp_res['start_date']}, {comp_a['symbol']} would be **{curr_a or ''} {hyp['end_a']:,.2f}** "
+                f"({comp_res['return_a']:+.2f}%) and {comp_b['symbol']} would be **{curr_b or ''} {hyp['end_b']:,.2f}** "
+                f"({comp_res['return_b']:+.2f}%) by {comp_res['end_date']}."
             )
 
-    # C. Financial Comparison
-    st.markdown("### 3. Financial Comparison (Latest Annual Statements)")
+    st.markdown("### Financial Health (Latest Annual)")
     fin_a = analyze_financial_statements(
         fin_a_raw.get("annual_income", pd.DataFrame()),
         fin_a_raw.get("annual_balance", pd.DataFrame()),
@@ -720,7 +987,6 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
         fin_b_raw.get("annual_balance", pd.DataFrame()),
         currency=fin_curr_b,
     )
-
     if ov_a.get("industry") != ov_b.get("industry"):
         st.caption(
             f"Comparability Note: {name_a} ({ov_a.get('industry') or 'Unknown industry'}) and "
@@ -731,7 +997,7 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
     lb = fin_b.get("latest", {}) if fin_b.get("available") else {}
     if la.get("Period Ending") and lb.get("Period Ending") and la["Period Ending"][:7] != lb["Period Ending"][:7]:
         st.caption(
-            f"Reporting Calendar Note: Latest fiscal year ends differ ({comp_a['symbol']}: {la['Period Ending']} vs. "
+            f"Reporting Calendar Note: Fiscal year ends differ ({comp_a['symbol']}: {la['Period Ending']} vs. "
             f"{comp_b['symbol']}: {lb['Period Ending']})."
         )
 
@@ -751,8 +1017,7 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
     )
     st.dataframe(fin_cmp_table, width="stretch", hide_index=True)
 
-    # D. News Comparison
-    st.markdown("### 4. Recent News Sentiment Comparison")
+    st.markdown("### News Sentiment Comparison")
 
     def _news_stats(ndf: pd.DataFrame) -> dict:
         if ndf is None or ndf.empty:
@@ -782,61 +1047,40 @@ def _render_compare_companies_tab(primary_company: dict | None = None):
         ]
     )
     st.dataframe(news_cmp_table, width="stretch", hide_index=True)
-    if na["count"] == 0 or nb["count"] == 0:
-        st.caption("Note: Missing news articles indicate coverage was not found—not negative sentiment.")
 
-    # E. Category-wise Simple Summary
-    st.markdown("### 5. Category-Wise Summary")
+    st.markdown("### Key Takeaways")
     bullets = []
     if comp_res.get("available"):
         if comp_res["return_a"] > comp_res["return_b"]:
-            bullets.append(f"**Historical Stock Return ({cmp_period}):** {name_a} delivered higher local-currency returns ({comp_res['return_a']:+.2f}% vs. {comp_res['return_b']:+.2f}%).")
+            bullets.append(f"**Historical Return ({cmp_period}):** {name_a} had higher local-currency returns ({comp_res['return_a']:+.2f}% vs. {comp_res['return_b']:+.2f}%).")
         elif comp_res["return_b"] > comp_res["return_a"]:
-            bullets.append(f"**Historical Stock Return ({cmp_period}):** {name_b} delivered higher local-currency returns ({comp_res['return_b']:+.2f}% vs. {comp_res['return_a']:+.2f}%).")
-        else:
-            bullets.append(f"**Historical Stock Return ({cmp_period}):** Both stocks delivered identical returns ({comp_res['return_a']:+.2f}%).")
-
+            bullets.append(f"**Historical Return ({cmp_period}):** {name_b} had higher local-currency returns ({comp_res['return_b']:+.2f}% vs. {comp_res['return_a']:+.2f}%).")
         va = comp_res["risk_a"].get("daily_volatility_pct")
         vb = comp_res["risk_b"].get("daily_volatility_pct")
         if va is not None and vb is not None:
             calmer = name_a if va < vb else name_b
-            bullets.append(f"**Price Fluctuations:** {calmer} had smaller daily price swings (±{min(va, vb):.2f}% vs. ±{max(va, vb):.2f}%).")
+            bullets.append(f"**Daily Volatility:** {calmer} experienced smaller daily price swings (±{min(va, vb):.2f}% vs. ±{max(va, vb):.2f}%).")
 
     rga, rgb = la.get("Revenue Growth (%)"), lb.get("Revenue Growth (%)")
     if rga is not None and pd.notna(rga) and rgb is not None and pd.notna(rgb):
         stronger_rev = name_a if rga > rgb else name_b
-        bullets.append(f"**Revenue Growth:** {stronger_rev} reported stronger latest annual revenue growth ({max(rga, rgb):+.2f}% vs. {min(rga, rgb):+.2f}%).")
+        bullets.append(f"**Revenue Growth:** {stronger_rev} reported higher annual revenue growth ({max(rga, rgb):+.2f}% vs. {min(rga, rgb):+.2f}%).")
 
     pga, pgb = la.get("Profit Growth (%)"), lb.get("Profit Growth (%)")
     if pga is not None and pd.notna(pga) and pgb is not None and pd.notna(pgb):
         stronger_prof = name_a if pga > pgb else name_b
-        bullets.append(f"**Profit Performance:** {stronger_prof} showed stronger latest annual profit growth ({max(pga, pgb):+.2f}% vs. {min(pga, pgb):+.2f}%).")
-
-    if na["avg"] is not None and nb["avg"] is not None:
-        more_pos = name_a if na["avg"] > nb["avg"] else name_b
-        bullets.append(f"**Recent News Tone:** {more_pos} had a more positive average headline polarity ({max(na['avg'], nb['avg']):+.3f} vs. {min(na['avg'], nb['avg']):+.3f}).")
+        bullets.append(f"**Profit Growth:** {stronger_prof} reported higher annual profit growth ({max(pga, pgb):+.2f}% vs. {min(pga, pgb):+.2f}%).")
 
     for b in bullets:
         st.markdown(f"- {b}")
-    st.caption("Category-level observations only; no overall score or investment advice is assigned.")
-    render_glossary_expander()
 
 
-# --- Initialize Session State ---
+# --- Initialize Core Session State ---
 for key, default in [
-    ("search_results", []),
-    ("last_search_query", ""),
-    ("search_performed", False),
-    ("search_error", None),
-    ("search_validation_error", None),
     ("selected_company", None),
-    ("company_select", None),
-    ("manual_confirmed_company", None),
-    ("direct_ticker_error", None),
     ("analysis_data", None),
     ("active_section", SECTION_OPTIONS[0]),
-    ("sidebar_search_input", ""),
-    ("example_search_hint", None),
+    ("landing_glossary_open", False),
 ]:
     if key not in st.session_state:
         st.session_state[key] = default
@@ -845,281 +1089,47 @@ if st.session_state.get("active_section") not in SECTION_OPTIONS:
     st.session_state["active_section"] = SECTION_OPTIONS[0]
 
 
-def _navigate_to_section(section_name: str) -> None:
-    """Switches the active dashboard section cleanly via callback."""
-    if section_name in SECTION_OPTIONS:
-        st.session_state["active_section"] = section_name
-        st.session_state["example_search_hint"] = None
-
-
-def _execute_sidebar_search(raw_query: str) -> None:
-    """Runs live Yahoo Finance company/ticker search and preserves ambiguous matches for user confirmation."""
-    cleaned_query = clean_search_query(raw_query)
-    st.session_state["manual_confirmed_company"] = None
-    st.session_state["direct_ticker_error"] = None
-    st.session_state["example_search_hint"] = None
-
-    if not cleaned_query:
-        st.session_state["search_validation_error"] = "Please enter a company name or ticker symbol to search."
-        st.session_state["search_error"] = None
-        st.session_state["search_results"] = []
-        st.session_state["search_performed"] = False
-        st.session_state["selected_company"] = None
-        st.session_state["company_select"] = None
-        return
-
-    st.session_state["search_validation_error"] = None
-    try:
-        results = cached_search_stocks(cleaned_query)
-        st.session_state["search_results"] = results
-        st.session_state["last_search_query"] = cleaned_query
-        st.session_state["search_performed"] = True
-        st.session_state["search_error"] = None
-
-        if len(results) == 1 and results[0]["symbol"].upper() == cleaned_query.upper():
-            st.session_state["selected_company"] = results[0]
-            st.session_state["company_select"] = _format_company_option(results[0])
-        else:
-            st.session_state["selected_company"] = None
-            st.session_state["company_select"] = None
-    except DataProviderError as exc:
-        st.session_state["search_results"] = []
-        st.session_state["last_search_query"] = cleaned_query
-        st.session_state["search_performed"] = True
-        st.session_state["search_error"] = str(exc)
-        st.session_state["selected_company"] = None
-        st.session_state["company_select"] = None
-    except Exception:
-        st.session_state["search_results"] = []
-        st.session_state["last_search_query"] = cleaned_query
-        st.session_state["search_performed"] = True
-        st.session_state["search_error"] = "Unexpected error while searching Yahoo Finance. Please try again."
-        st.session_state["selected_company"] = None
-        st.session_state["company_select"] = None
-
-
-def _trigger_example_search(example_query: str) -> None:
-    """Populates the single sidebar search field with an example company and fetches live matches."""
-    st.session_state["sidebar_search_input"] = example_query
-    _execute_sidebar_search(example_query)
-    st.session_state["example_search_hint"] = example_query
-
-
-def _confirm_manual_ticker(symbol: str) -> None:
-    """Validates a direct ticker against Yahoo Finance market data before marking it as selected."""
-    cleaned = clean_ticker_input(symbol)
-    is_fmt_valid, fmt_err = validate_ticker_format(cleaned)
-    if not is_fmt_valid:
-        st.session_state["manual_confirmed_company"] = None
-        st.session_state["selected_company"] = None
-        st.session_state["direct_ticker_error"] = fmt_err
-        return
-
-    try:
-        probe_df, probe_meta = fetch_stock_data(cleaned, period="1mo")
-        has_valid_ohlcv, ohlcv_err = validate_ohlcv_dataframe(probe_df)
-    except DataProviderError as exc:
-        st.session_state["manual_confirmed_company"] = None
-        st.session_state["selected_company"] = None
-        st.session_state["direct_ticker_error"] = (
-            f"Unable to verify '{cleaned}' with Yahoo Finance: {exc}"
-        )
-        return
-    except Exception:
-        st.session_state["manual_confirmed_company"] = None
-        st.session_state["selected_company"] = None
-        st.session_state["direct_ticker_error"] = (
-            f"Unable to verify '{cleaned}' with Yahoo Finance right now. Please try again."
-        )
-        return
-
-    if not has_valid_ohlcv:
-        st.session_state["manual_confirmed_company"] = None
-        st.session_state["selected_company"] = None
-        st.session_state["direct_ticker_error"] = (
-            f"'{cleaned}' is not a recognized or active Yahoo Finance stock symbol ({ohlcv_err})."
-        )
-        return
-
-    company_obj = {
-        "symbol": cleaned,
-        "name": probe_meta.get("shortName") or cleaned,
-        "exchange": probe_meta.get("exchange") or "Direct Ticker",
-    }
-    st.session_state["manual_confirmed_company"] = company_obj
-    st.session_state["selected_company"] = company_obj
-    st.session_state["direct_ticker_error"] = None
-    st.session_state["example_search_hint"] = None
-
-
-def _extract_header_snapshot(stored_payload: dict) -> tuple[float | None, float | None, float | None, str, str]:
-    """Computes latest price, previous close, % change, formatted price, and date window label from stored payload."""
-    ov = stored_payload["overview"]
-    fdf = stored_payload["full_df"]
-    curr = stored_payload["currency"]
-
-    latest_px = ov.get("current_price")
-    if latest_px is None and not fdf.empty:
-        latest_px = float(fdf["Close"].iloc[-1])
-
-    prev_px = ov.get("previous_close")
-    if prev_px is None and len(fdf) >= 2:
-        prev_px = float(fdf["Close"].iloc[-2])
-
-    change_pct = None
-    if latest_px is not None and prev_px and prev_px > 0:
-        change_pct = ((latest_px - prev_px) / prev_px) * 100.0
-
-    price_text = _format_money(latest_px, curr)
-    window_label = f"{stored_payload['start_date']} to {stored_payload['end_date']}"
-    return latest_px, prev_px, change_pct, price_text, window_label
-
-
 # =====================================================================
-# SIDEBAR (Exact Order: Branding -> Single Search -> Results -> Selected -> Settings -> Run Analysis)
+# SIDEBAR (Cohesive Lavender-Indigo Sidebar)
 # =====================================================================
-
-# 1. Application Branding
 st.sidebar.markdown(
     """
-    <div class="sa-brand-box">
-        <div class="sa-brand-title">📈 Stock Analyzer</div>
-        <div class="sa-brand-sub">Beginner-Friendly Global Equity Research</div>
+    <div class="sa-brand">
+        <span class="sa-brand-badge">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+                <polyline points="16 7 22 7 22 13"></polyline>
+            </svg>
+        </span>
+        <div>
+            <div class="sa-brand-name">Stock Analyzer</div>
+            <div class="sa-brand-sub">Market &amp; Equity Research</div>
+        </div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-# 2 & 3. Single Company Search Input + Search Button (Enter or Click)
-with st.sidebar.form("company_search_form", border=False):
-    search_query_raw = st.text_input(
-        label="Search Company or Ticker",
-        placeholder="Company name or ticker",
-        key="sidebar_search_input",
-        help="Enter any company name or exact Yahoo Finance ticker (e.g., Apple, Tata Steel, AAPL, TATASTEEL.NS).",
-    )
-    search_submitted = st.form_submit_button("Search", width="stretch")
+active_company = _company_autocomplete(
+    "main_search",
+    placeholder="Company or ticker",
+    in_sidebar=True,
+)
+st.session_state["selected_company"] = active_company
 
-if search_submitted:
-    with st.sidebar:
-        with st.spinner("Searching Yahoo Finance equities..."):
-            _execute_sidebar_search(search_query_raw)
-
-# 4. Search Results & Integrated Ticker Fallback (No separate checkbox or second text field)
-active_company = None
-if st.session_state["search_validation_error"]:
-    st.sidebar.warning(st.session_state["search_validation_error"])
-elif st.session_state["search_performed"]:
-    results = st.session_state["search_results"]
-    last_q = st.session_state["last_search_query"]
-    candidate_ticker = clean_ticker_input(last_q)
-    is_candidate_valid, _ = validate_ticker_format(candidate_ticker)
-    exact_in_results = any(item["symbol"].upper() == candidate_ticker for item in results)
-
-    if results:
-        option_map = {_format_company_option(item): item for item in results}
-        selected_label = st.sidebar.selectbox(
-            "Select matching company & exchange",
-            options=list(option_map.keys()),
-            key="company_select",
-            placeholder="Choose a listing...",
-            help="Select the exact stock exchange listing (e.g., NSE, BSE, NASDAQ, NYSE).",
-        )
-        selected_option = option_map.get(selected_label) if selected_label else None
-        st.session_state["selected_company"] = selected_option
-        active_company = selected_option
-    else:
-        if st.session_state["search_error"]:
-            st.sidebar.error(st.session_state["search_error"])
-        else:
-            st.sidebar.info(f"No matching equities found for '{last_q}'.")
-
-    # Integrated exact-ticker fallback in the same search flow when exact symbol isn't selected from results
-    looks_like_explicit_ticker = bool(
-        is_candidate_valid and (not results or st.session_state["search_error"] or ("." in candidate_ticker and not exact_in_results))
-    )
-    if looks_like_explicit_ticker and active_company is None:
-        if (
-            st.session_state["manual_confirmed_company"]
-            and st.session_state["manual_confirmed_company"]["symbol"] == candidate_ticker
-        ):
-            active_company = st.session_state["manual_confirmed_company"]
-            st.session_state["selected_company"] = active_company
-        else:
-            st.sidebar.button(
-                f"Use exact ticker '{candidate_ticker}'",
-                key="use_direct_ticker_btn",
-                width="stretch",
-                on_click=_confirm_manual_ticker,
-                args=(candidate_ticker,),
-                help="Verify and select this exact Yahoo Finance ticker without needing a separate input field.",
-            )
-    elif not results and not is_candidate_valid:
-        st.sidebar.caption("Tip: Check company spelling or enter a valid ticker format (e.g., AAPL, RELIANCE.NS).")
-
-    if st.session_state.get("direct_ticker_error"):
-        st.sidebar.error(st.session_state["direct_ticker_error"])
-
-# 5. Selected Company Info Card
 if active_company is not None:
     st.sidebar.markdown(
         f"""
-        <div class="sa-selected-card">
-            <div class="label">Selected Company</div>
-            <div class="name">{active_company['name']}</div>
-            <div class="meta">{active_company['symbol']} · {active_company['exchange']}</div>
+        <div class="sa-selected-box">
+            <div class="sa-selected-name">{active_company['name']}</div>
+            <div class="sa-selected-meta">{active_company['symbol']} · {active_company['exchange']}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 else:
-    st.sidebar.caption("Search and pick a listing above to enable analysis.")
+    st.sidebar.caption("Type 2+ characters for live stock suggestions.")
 
-# 6. Indicator Display Settings (Collapsed Expander)
-with st.sidebar.expander("📊 Indicator Display Options", expanded=False):
-    show_sma = st.checkbox(
-        "Show SMA (20/50)",
-        value=True,
-        help="Overlays 20-day and 50-day Simple Moving Averages and enables the crossover backtest.",
-    )
-    show_rsi = st.checkbox(
-        "Show RSI (14)",
-        value=True,
-        help="Displays the 14-day Relative Strength Index (0-100 momentum gauge).",
-    )
-    show_macd = st.checkbox(
-        "Show MACD",
-        value=True,
-        help="Displays Moving Average Convergence Divergence momentum lines.",
-    )
-
-# 7. Custom Date Range & Backtest Settings (Collapsed Expander)
-with st.sidebar.expander("📅 Custom Date Range & Backtest Settings", expanded=False):
-    end_date = st.date_input(
-        "End Date",
-        value=date.today(),
-        help="End of the custom window used for historical window stats and strategy backtesting.",
-    )
-    start_date = st.date_input(
-        "Start Date",
-        value=date.today() - timedelta(days=365),
-        help="Start of the custom window used for historical window stats and strategy backtesting.",
-    )
-    is_date_valid, date_err_msg = validate_date_range(start_date, end_date)
-    if not is_date_valid:
-        st.error(date_err_msg)
-
-    initial_capital = st.number_input(
-        "Starting Capital",
-        min_value=1000.0,
-        max_value=10000000.0,
-        value=float(DEFAULT_INITIAL_CAPITAL),
-        step=1000.0,
-        format="%.2f",
-        help="Hypothetical starting portfolio cash for the SMA 20/50 crossover simulation.",
-    )
-
-# 8. Full-Width Prominent Primary Run Analysis Action Button (Always at Bottom)
 run_btn = st.sidebar.button(
     "Run Analysis",
     type="primary",
@@ -1127,12 +1137,24 @@ run_btn = st.sidebar.button(
     width="stretch",
 )
 
+st.sidebar.divider()
 
-# Execute analysis when Run Analysis is pressed
+st.sidebar.radio(
+    "Navigation",
+    options=SECTION_OPTIONS,
+    label_visibility="collapsed",
+    key="active_section",
+)
+
+st.sidebar.divider()
+render_glossary_control()
+
+
+# Execute full analysis when Run Analysis is clicked
 if run_btn:
     if active_company is None:
         st.session_state["analysis_data"] = None
-        st.error("Please search and select a valid company before running analysis.")
+        st.error("Select a valid company before running analysis.")
         st.stop()
 
     active_symbol = active_company["symbol"]
@@ -1142,203 +1164,102 @@ if run_btn:
         st.error(ticker_err)
         st.stop()
 
-    if not is_date_valid:
-        st.session_state["analysis_data"] = None
-        st.error(f"Cannot run analysis with an invalid date range. {date_err_msg}")
-        st.stop()
+    default_end = date.today()
+    default_start = default_end - timedelta(days=365)
+    cap_val = float(st.session_state.get("bt_capital_input", DEFAULT_INITIAL_CAPITAL))
 
-    with st.spinner(f"Fetching live market, financial, and news data for {active_symbol}..."):
-        payload = _run_full_company_analysis(active_company, start_date, end_date, initial_capital)
+    with st.spinner(f"Loading market, financial, and news data for {active_symbol}..."):
+        payload = _run_full_company_analysis(active_company, default_start, default_end, cap_val)
         if payload is None:
             st.stop()
         st.session_state["analysis_data"] = payload
-        st.session_state["active_section"] = SECTION_OPTIONS[0]
-        st.session_state["example_search_hint"] = None
+        st.session_state["bt_start_date"] = default_start
+        st.session_state["bt_end_date"] = default_end
 
 
 # =====================================================================
-# SINGLE CLEAN TOP SECTION NAVIGATION
+# MAIN WORKSPACE
 # =====================================================================
-st.radio(
-    "Navigation",
-    options=SECTION_OPTIONS,
-    horizontal=True,
-    label_visibility="collapsed",
-    key="active_section",
-)
 active_section = st.session_state["active_section"]
 stored = st.session_state.get("analysis_data")
 
-
-# Compare Companies is directly usable from navigation in any state
-if active_section == "⚖️ Compare Companies":
-    _render_compare_companies_tab(primary_company=active_company)
+if active_section == "Compare Companies":
+    _render_compare_companies(primary_company=active_company)
 
 elif stored is None:
-    if active_section == "🏢 Company Overview":
-        # Startup Welcome Dashboard
-        render_welcome_banner()
-
-        if st.session_state.get("example_search_hint"):
-            ex_q = st.session_state["example_search_hint"]
-            if active_company is not None:
-                st.success(
-                    f"Exact match selected for **{ex_q}**: **{active_company['name']} (`{active_company['symbol']}`)**. "
-                    "Click **Run Analysis** at the bottom of the left sidebar to load full insights."
-                )
-            elif st.session_state.get("search_results"):
-                st.info(
-                    f"Found {len(st.session_state['search_results'])} live listings for **{ex_q}** in the sidebar. "
-                    "Pick your preferred exchange listing under **Select matching company & exchange**, then click **Run Analysis**."
-                )
-
-        # Clickable Example Searches (live Yahoo Finance lookup, zero hardcoded stock metrics)
-        st.markdown("#### Quick Search Examples")
-        st.caption("Click any company below to search live Yahoo Finance listings in the sidebar:")
-        examples = ["Apple", "Tata Steel", "Reliance", "TCS", "Infosys", "Microsoft"]
-        ex_cols = st.columns(len(examples))
-        for col, ex_name in zip(ex_cols, examples):
-            with col:
-                st.button(
-                    f"🔍 {ex_name}",
-                    key=f"ex_chip_{ex_name}",
-                    width="stretch",
-                    on_click=_trigger_example_search,
-                    args=(ex_name,),
-                )
-
-        # 6 Interactive Feature Cards (3x2 grid)
-        st.markdown("#### Explore Research Sections")
-        cards = [
-            ("🏢", "Company Overview", "Plain-English business profile, size, sector, positives, and key risks.", "🏢 Company Overview", "Open Overview"),
-            ("📈", "Market & Stock Analysis", "Live price, 1D–10Y interactive charts, trading volume, risk, and technical indicators.", "📈 Market & Stock Analysis", "Preview Section"),
-            ("💼", "Financial Health", "Revenue growth, net profit, margins, assets, and total debt in plain English.", "💼 Financial Health", "Preview Section"),
-            ("📰", "News & Verification", "Recent news sentiment checked against official filings and independent publishers.", "📰 News & Verification", "Preview Section"),
-            ("⚖️", "Compare Companies", "Place any two companies side by side directly without running single analysis first.", "⚖️ Compare Companies", "Compare Now"),
-            ("🧪", "Backtesting", "See how a simple SMA 20/50 crossover rule behaved on past prices.", "🧪 Backtesting", "Preview Section"),
-        ]
-        for row_start in (0, 3):
-            row_cols = st.columns(3)
-            for col, (icon, title, desc, target_sec, btn_txt) in zip(row_cols, cards[row_start : row_start + 3]):
-                with col:
-                    render_feature_card(icon, title, desc, SECTION_ACCENTS[title])
-                    st.button(
-                        btn_txt,
-                        key=f"welcome_card_{title}",
-                        width="stretch",
-                        on_click=_navigate_to_section,
-                        args=(target_sec,),
-                    )
-
-        st.markdown("#### Getting Started")
-        render_getting_started_guide()
-        render_glossary_expander()
+    if active_section == "Company Overview":
+        _render_market_landing_dashboard()
     else:
-        sec_clean = active_section.split(" ", 1)[1]
-        sec_icon = active_section.split(" ", 1)[0]
-        render_section_header(sec_icon, sec_clean, SECTION_SUMMARIES[active_section], section_name=sec_clean)
+        render_section_header(
+            active_section,
+            f"Search a company in the sidebar and click Run Analysis to load {active_section}.",
+        )
         st.info(
-            "No company analysis has been run yet. Search and pick a company in the left sidebar, "
-            "then click **Run Analysis** to populate this section with live data."
+            f"No company has been analyzed yet. Use the sidebar search to select a stock and click **Run Analysis** to view {active_section}."
         )
         st.button(
-            "← Back to Welcome Dashboard",
-            key="back_to_welcome_btn",
-            on_click=_navigate_to_section,
-            args=(SECTION_OPTIONS[0],),
+            "Back to Market Overview",
+            key="back_to_market_btn",
+            on_click=_nav_to,
+            args=("Company Overview",),
         )
-        render_glossary_expander()
 
 else:
     current_symbol = active_company["symbol"] if active_company is not None else None
-    inputs_changed = (
-        current_symbol != stored["symbol"]
-        or start_date != stored["start_date"]
-        or end_date != stored["end_date"]
-    )
+    inputs_changed = current_symbol != stored["symbol"]
 
-    latest_px, prev_px, header_chg_pct, header_px_text, date_window_label = _extract_header_snapshot(stored)
-    ov_delta = None
-    if header_chg_pct is not None:
-        arrow = "▲" if header_chg_pct > 0 else ("▼" if header_chg_pct < 0 else "■")
-        ov_delta = f"{arrow} {header_chg_pct:+.2f}%"
+    latest_px, prev_px, header_chg_pct, header_px_text = _extract_header_snapshot(stored)
+    overview = stored["overview"]
+    currency = stored["currency"]
+    fin_currency = stored.get("fin_currency") or currency
+    full_df = stored["full_df"]
+    working_df = stored["working_df"]
+    full_readiness = stored["full_readiness"]
+    readiness = stored["readiness"]
+    indicator_errors = stored.get("indicator_errors", {})
 
     if inputs_changed:
         render_app_header(
             company_name=stored["company_name"],
             symbol=stored["symbol"],
             exchange=stored["exchange"],
-            sector=stored["overview"].get("sector") or "Data unavailable",
-            industry=stored["overview"].get("industry") or "Data unavailable",
+            sector=overview.get("sector") or "Data unavailable",
             price_text=header_px_text,
             change_pct=header_chg_pct,
-            market_state_label=format_market_state(stored["overview"].get("market_state")),
-            fetched_at=stored["overview"].get("retrieved_at") or "Unknown",
-            date_window_label=date_window_label,
+            market_state_label=format_market_state(overview.get("market_state")),
+            quote_timestamp=overview.get("quote_timestamp") or "Unavailable (delayed or historical)",
+            fetched_at=overview.get("retrieved_at") or "Unknown",
         )
         if current_symbol is None:
             st.warning(
-                f"Previous analysis shown above is paused because a new search is in progress. "
-                f"Last analyzed: **{stored['company_name']} (`{stored['symbol']}`)**. "
-                "Select a listing in the sidebar and click **Run Analysis**."
+                f"Displayed header belongs to previous analysis (**{stored['company_name']} (`{stored['symbol']}`)**). "
+                "Select a company and click **Run Analysis** to continue."
             )
         else:
             st.warning(
-                f"Sidebar inputs changed to **{active_company['name']} (`{current_symbol}`)** "
-                f"for `{start_date}` to `{end_date}`, whereas cached results belong to "
-                f"**{stored['company_name']} (`{stored['symbol']}`)**. Click **Run Analysis** to update."
+                f"Selected company changed to **{active_company['name']} (`{current_symbol}`)**. "
+                f"Previous analysis was for **{stored['company_name']} (`{stored['symbol']}`)**. "
+                "Click **Run Analysis** to load fresh results."
             )
     else:
-        readiness = stored["readiness"]
-        full_readiness = stored["full_readiness"]
-        indicator_errors = stored.get("indicator_errors", {})
-
-        # Recalculate backtest in-memory if only starting capital changed
-        if float(initial_capital) != stored["initial_capital"]:
-            if not readiness["backtest"]:
-                stored["initial_capital"] = float(initial_capital)
-            else:
-                try:
-                    portfolio_df, trade_df, bt_processed_df, metrics = run_backtest(
-                        stored["raw_df"], initial_cash=float(initial_capital)
-                    )
-                    stored["portfolio_df"] = portfolio_df
-                    stored["trade_df"] = trade_df
-                    stored["bt_processed_df"] = bt_processed_df
-                    stored["metrics"] = metrics
-                    stored["initial_capital"] = float(initial_capital)
-                    stored["bt_error"] = None
-                except ValueError as ve:
-                    stored["bt_error"] = str(ve)
-                except Exception as e:
-                    stored["bt_error"] = str(e)
-
-        currency = stored["currency"]
-        fin_currency = stored.get("fin_currency") or currency
-        overview = stored["overview"]
-        full_df = stored["full_df"]
-        working_df = stored["working_df"]
-
-        # Compact Top Company Header + Refresh Data Button (Displayed once, never repeated per section)
-        hdr_col, btn_col = st.columns([5.6, 1.2])
+        hdr_col, btn_col = st.columns([5.8, 1.1])
         with hdr_col:
             render_app_header(
                 company_name=stored["company_name"],
                 symbol=stored["symbol"],
                 exchange=stored["exchange"],
                 sector=overview.get("sector") or "Data unavailable",
-                industry=overview.get("industry") or "Data unavailable",
                 price_text=header_px_text,
                 change_pct=header_chg_pct,
                 market_state_label=format_market_state(overview.get("market_state")),
+                quote_timestamp=overview.get("quote_timestamp") or "Unavailable (delayed or historical)",
                 fetched_at=overview.get("retrieved_at") or "Unknown",
-                date_window_label=date_window_label,
             )
         with btn_col:
             if st.button(
-                "🔄 Refresh Data",
+                "Refresh",
                 width="stretch",
-                help="Clear cached provider responses and fetch latest market, financial, and news data.",
+                help="Fetch latest quotes, financial statements, and news headlines.",
             ):
                 cached_fetch_data.clear()
                 cached_fetch_full_history.clear()
@@ -1349,7 +1270,10 @@ else:
                 cached_sentiment_data.clear()
                 cached_news_verification.clear()
                 refreshed = _run_full_company_analysis(
-                    active_company, start_date, end_date, initial_capital
+                    active_company,
+                    stored["bt_start_date"],
+                    stored["bt_end_date"],
+                    stored["initial_capital"],
                 )
                 if refreshed is not None:
                     st.session_state["analysis_data"] = refreshed
@@ -1358,200 +1282,162 @@ else:
         if not currency:
             st.caption("Trading currency unavailable from provider for this listing.")
 
-        # ==========================================
-        # SECTION 1: COMPANY OVERVIEW & OVERALL SUMMARY
-        # ==========================================
-        if active_section == "🏢 Company Overview":
+        # ------------------------------------------
+        # 1. COMPANY OVERVIEW
+        # ------------------------------------------
+        if active_section == "Company Overview":
             render_section_header(
-                "🏢",
                 "Company Overview",
-                "Plain-English business background, market size, and overall observations synthesized from live data.",
-                section_name="Company Overview",
+                "Business profile, market size, and overall observations synthesized from live data.",
             )
 
-            # Organized 3x2 Information Cards
-            o1, o2, o3 = st.columns(3)
+            o1, o2, o3, o4 = st.columns(4)
             o1.metric(
                 "Market Capitalization",
                 format_large_number(overview.get("market_cap"), currency),
-                help="Total market value of all outstanding shares (Share Price × Total Shares).",
+                help="Total stock-market value of all company shares (Share Price × Total Shares).",
             )
-            o2.metric("Latest Stock Price", _format_money(latest_px, currency), delta=ov_delta)
+            o2.metric("Industry", overview.get("industry") or "Data unavailable")
             o3.metric("Country", overview.get("country") or "Data unavailable")
-
-            d1, d2, d3 = st.columns(3)
-            d1.metric("Industry", overview.get("industry") or "Data unavailable")
             emp = overview.get("employees")
-            d2.metric("Employees", f"{emp:,}" if emp is not None else "Data unavailable")
-            site = overview.get("website")
-            with d3:
+            o4.metric("Employees", f"{emp:,}" if emp is not None else "Data unavailable")
+
+            col_left, col_right = st.columns([1.08, 1.0])
+            with col_left:
                 with st.container(border=True):
-                    st.caption("Company Website")
-                    if site:
-                        st.markdown(f"**[{site}]({site})**")
+                    st.markdown("### Business Profile")
+                    biz_summary = overview.get("business_summary")
+                    if biz_summary:
+                        if len(biz_summary) > 360:
+                            st.write(biz_summary[:360].rsplit(" ", 1)[0] + "...")
+                            with st.expander("Read full business description"):
+                                st.write(biz_summary)
+                        else:
+                            st.write(biz_summary)
                     else:
-                        st.markdown("**Data unavailable**")
+                        st.info("Business description unavailable from Yahoo Finance.")
 
-            st.markdown("#### What Does This Company Do?")
-            biz_summary = overview.get("business_summary")
-            if biz_summary:
-                if len(biz_summary) > 380:
-                    preview = biz_summary[:380].rsplit(" ", 1)[0] + "..."
-                    st.write(preview)
-                    with st.expander("Read full business description"):
-                        st.write(biz_summary)
-                else:
-                    st.write(biz_summary)
-            else:
-                st.info("Detailed business description is unavailable from Yahoo Finance for this listing.")
+                    site = overview.get("website")
+                    if site:
+                        st.caption(f"Official Website: [{site}]({site})")
 
-            with st.expander("Beginner Guide: Key Company Terms Explained"):
-                st.markdown(
-                    "- **Market Capitalization:** The total value of all the company's shares in the stock market.\n"
-                    "- **Sector & Industry:** The broad economic category (e.g., Technology) and specific business area.\n"
-                    "- **Trading Currency:** The currency used on the selected exchange (`INR` in India, `USD` in the US, `JPY` in Japan)."
-                )
+            with col_right:
+                with st.container(border=True):
+                    st.markdown("### Overall Summary")
+                    overall = stored["overall_summary"]
+                    for point in overall["summary_points"]:
+                        st.markdown(f"- {point}")
+                    st.caption("Synthesized strictly from retrieved data; informational only.")
 
-            st.divider()
-            st.subheader("Overall Company Summary")
-            st.caption(
-                "Automatically synthesized from actual price, indicator, financial, risk, and news results. "
-                "Informational only — not a buy, sell, or hold recommendation."
-            )
-            overall = stored["overall_summary"]
-            with st.container(border=True):
-                for point in overall["summary_points"]:
-                    st.markdown(f"- {point}")
-
-            s_col1, s_col2 = st.columns(2)
-            with s_col1:
-                st.markdown("##### Positive Observations")
+            pos_col, risk_col = st.columns(2)
+            with pos_col:
+                st.markdown("#### Positive Observations")
                 if overall["positives"]:
                     for pos in overall["positives"]:
-                        st.markdown(f'<div class="sa-obs-item sa-obs-pos">▲ {pos}</div>', unsafe_allow_html=True)
+                        st.markdown(f'<div class="sa-obs-item sa-obs-pos">{pos}</div>', unsafe_allow_html=True)
                 else:
-                    st.info("No standout positive highlights identified from available data.")
-            with s_col2:
-                st.markdown("##### Potential Concerns & Risks")
+                    st.info("No standout positive highlights from available metrics.")
+            with risk_col:
+                st.markdown("#### Potential Risks")
                 if overall["concerns"]:
                     for con in overall["concerns"]:
-                        st.markdown(f'<div class="sa-obs-item sa-obs-warn">▼ {con}</div>', unsafe_allow_html=True)
+                        st.markdown(f'<div class="sa-obs-item sa-obs-warn">{con}</div>', unsafe_allow_html=True)
                 else:
-                    st.info("No major concerns highlighted from available metrics.")
+                    st.info("No major risks flagged from available metrics.")
 
             if overall["missing_info"]:
-                with st.expander("Unavailable or Incomplete Data Notes"):
+                with st.expander("Data availability notes"):
                     for miss in overall["missing_info"]:
                         st.markdown(f"- {miss}")
 
-            render_callout(
-                "What does this overview tell me?",
-                "Look here first to understand what the business does, how large it is in the stock market, "
-                "and how recent returns, profit trends, and news tone fit together before diving into deeper sections.",
-                accent_color=SECTION_ACCENTS["Company Overview"],
-            )
-            render_glossary_expander()
-
-        # ==========================================
-        # SECTION 2: MARKET AND STOCK ANALYSIS
-        # ==========================================
-        elif active_section == "📈 Market & Stock Analysis":
+        # ------------------------------------------
+        # 2. MARKET ANALYSIS
+        # ------------------------------------------
+        elif active_section == "Market Analysis":
             render_section_header(
-                "📈",
-                "Market & Stock Analysis",
-                "Live stock price, multi-year growth charts, trading activity, historical volatility, and technical indicators.",
-                section_name="Market & Stock Analysis",
+                "Market Analysis",
+                "Interactive price charts, SMA/RSI/MACD indicators, historical returns, and risk metrics.",
             )
 
-            # A. Latest Available Market Information
-            mkt_state = format_market_state(overview.get("market_state"))
-            state_variant = "positive" if "Open" in mkt_state else "neutral"
-            st.markdown(
-                badge_html(mkt_state, state_variant)
-                + f' <span style="font-size:0.83rem; opacity:0.8;">Quote time: <code>{overview.get("quote_timestamp") or "Unavailable"}</code> • Prices from Yahoo Finance may be delayed.</span>',
-                unsafe_allow_html=True,
-            )
-
-            delta_str = None
-            if latest_px is not None and prev_px and prev_px > 0:
-                chg = latest_px - prev_px
-                chg_pct = (chg / prev_px) * 100.0
-                arrow = "▲" if chg > 0 else ("▼" if chg < 0 else "■")
-                delta_str = f"{arrow} {chg:+,.2f} ({chg_pct:+.2f}%)"
-
-            q1, q2, q3, q4 = st.columns(4)
-            q1.metric("Latest Stock Price", _format_money(latest_px, currency), delta=delta_str)
-            q2.metric("Previous Close", _format_money(prev_px, currency))
-            q3.metric("Session Open", _format_money(overview.get("open_price"), currency))
-            vol_val = overview.get("volume")
-            q4.metric("Trading Volume", f"{vol_val:,}" if vol_val is not None else "Data unavailable")
-
-            q5, q6, q7, q8 = st.columns(4)
-            q5.metric("Day High", _format_money(overview.get("day_high"), currency))
-            q6.metric("Day Low", _format_money(overview.get("day_low"), currency))
-            q7.metric("52-Week High", _format_money(overview.get("fifty_two_week_high"), currency))
-            q8.metric("52-Week Low", _format_money(overview.get("fifty_two_week_low"), currency))
-
-            st.divider()
-
-            # C. Interactive Historical Charts & Time Period Controls
-            st.markdown("#### Interactive Price & Indicator Chart")
-            c_left, c_right = st.columns([3.2, 1.8])
-            with c_left:
+            ctrl1, ctrl2 = st.columns([3.0, 1.5])
+            with ctrl1:
                 chart_period = _pill_selector(
                     "Time Period",
                     options=["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y", "10Y", "MAX"],
                     default="1Y",
                     key="analysis_chart_period",
                 )
-            with c_right:
+            with ctrl2:
                 chart_type = _pill_selector(
-                    "Chart Style",
+                    "Chart Type",
                     options=["Line Chart", "Candlestick Chart"],
                     default="Line Chart",
                     key="analysis_chart_style",
                 )
 
-            opt_c1, opt_c2 = st.columns([1.2, 2.8])
-            with opt_c1:
-                show_volume = st.toggle("Show Trading Volume", value=True, key="analysis_show_volume")
-            with opt_c2:
+            opt1, opt2, opt3, opt4, opt5 = st.columns([1.0, 1.0, 1.0, 1.0, 1.1])
+            with opt1:
+                show_volume = st.checkbox("Volume", value=True, key="show_volume")
+            with opt2:
+                show_sma = st.checkbox(
+                    "SMA (20/50)",
+                    value=True,
+                    key="show_sma",
+                    help="20-day and 50-day Simple Moving Averages.",
+                )
+            with opt3:
+                show_rsi = st.checkbox(
+                    "RSI (14)",
+                    value=True,
+                    key="show_rsi",
+                    help="14-day Relative Strength Index (0–100 momentum).",
+                )
+            with opt4:
+                show_macd = st.checkbox(
+                    "MACD",
+                    value=True,
+                    key="show_macd",
+                    help="Moving Average Convergence Divergence momentum lines.",
+                )
+            with opt5:
                 use_custom_range = False
-                with st.expander("Custom Date Range (Optional)", expanded=False):
-                    st.caption(f"Uses sidebar dates: `{start_date}` to `{end_date}`.")
-                    use_custom_range = st.checkbox("Apply custom sidebar date range to chart", value=False, key="use_custom_chart_dates")
+                with st.popover("Custom Dates", width="stretch"):
+                    use_custom_range = st.checkbox("Use custom dates", value=False, key="use_custom_chart_dates")
+                    c_start = st.date_input(
+                        "From",
+                        value=date.today() - timedelta(days=365),
+                        key="chart_custom_start",
+                    )
+                    c_end = st.date_input("To", value=date.today(), key="chart_custom_end")
+                    is_c_valid, c_err = validate_date_range(c_start, c_end)
+                    if use_custom_range and not is_c_valid:
+                        st.error(c_err)
 
             is_intraday_1d = (not use_custom_range) and (chart_period == "1D")
             if use_custom_range:
-                mask = (working_df.index >= pd.Timestamp(start_date)) & (working_df.index <= pd.Timestamp(end_date))
-                plot_df = working_df.loc[mask].copy()
-                if plot_df.empty:
-                    plot_df = stored["raw_df"].copy()
+                is_c_valid, c_err = validate_date_range(c_start, c_end)
+                if not is_c_valid:
+                    st.error(c_err)
+                    plot_df = pd.DataFrame()
+                else:
+                    mask = (working_df.index >= pd.Timestamp(c_start)) & (working_df.index <= pd.Timestamp(c_end))
+                    plot_df = working_df.loc[mask].copy()
+                    if plot_df.empty:
+                        st.info("No trading sessions found in that custom range.")
             elif is_intraday_1d:
-                with st.spinner(f"Loading 1D intraday prices for {stored['symbol']}..."):
+                with st.spinner(f"Loading intraday session for {stored['symbol']}..."):
                     try:
                         plot_df = cached_fetch_intraday(stored["symbol"])
                     except Exception:
                         plot_df = pd.DataFrame()
                 if plot_df.empty:
                     st.warning(
-                        f"Intraday 1D data is unavailable for '{stored['symbol']}' on Yahoo Finance. "
-                        "Select 1W or another period to view daily history."
+                        f"Intraday 1D data is unavailable for '{stored['symbol']}'. Select 1W or another period."
                     )
             else:
                 plot_df = filter_history_by_period(working_df, chart_period)
 
             if not plot_df.empty:
-                p_last = float(plot_df["Close"].iloc[-1])
-                p_first = float(plot_df["Close"].iloc[0])
-                p_pct = ((p_last - p_first) / p_first) * 100.0 if p_first != 0 else 0.0
-                pm1, pm2, pm3, pm4 = st.columns(4)
-                pm1.metric("Window End Close", _format_money(p_last, currency), delta=f"{p_pct:+.2f}%")
-                pm2.metric("Window High", _format_money(float(plot_df["High"].max()), currency))
-                pm3.metric("Window Low", _format_money(float(plot_df["Low"].min()), currency))
-                avg_vol = plot_df["Volume"].dropna().mean()
-                pm4.metric("Avg Volume (Window)", f"{int(avg_vol):,}" if pd.notna(avg_vol) else "N/A")
-
                 data_notes = []
                 if not is_intraday_1d:
                     if show_sma and not full_readiness["sma_20"]:
@@ -1609,7 +1495,7 @@ else:
                             x=plot_df.index,
                             y=plot_df["Close"],
                             name="Close Price",
-                            line=dict(color=COLOR_PRIMARY, width=2),
+                            line=dict(color=COLOR_PRIMARY, width=2.2),
                         ),
                         row=1,
                         col=1,
@@ -1618,23 +1504,13 @@ else:
                 if not is_intraday_1d and show_sma:
                     if "SMA_20" in plot_df.columns:
                         fig.add_trace(
-                            go.Scatter(
-                                x=plot_df.index,
-                                y=plot_df["SMA_20"],
-                                name="SMA 20",
-                                line=dict(color="#EA580C", width=1.4),
-                            ),
+                            go.Scatter(x=plot_df.index, y=plot_df["SMA_20"], name="SMA 20", line=dict(color=COLOR_TEAL, width=1.5)),
                             row=1,
                             col=1,
                         )
                     if "SMA_50" in plot_df.columns:
                         fig.add_trace(
-                            go.Scatter(
-                                x=plot_df.index,
-                                y=plot_df["SMA_50"],
-                                name="SMA 50",
-                                line=dict(color="#7C3AED", width=1.4),
-                            ),
+                            go.Scatter(x=plot_df.index, y=plot_df["SMA_50"], name="SMA 50", line=dict(color="#7C3AED", width=1.5)),
                             row=1,
                             col=1,
                         )
@@ -1645,7 +1521,7 @@ else:
                         x=plot_df.index,
                         y=plot_df["Volume"],
                         name="Volume",
-                        marker_color="rgba(100, 116, 139, 0.45)",
+                        marker_color="rgba(129, 140, 248, 0.55)",
                         row=current_row,
                         col=1,
                     )
@@ -1653,12 +1529,7 @@ else:
 
                 if can_plot_rsi:
                     fig.add_trace(
-                        go.Scatter(
-                            x=plot_df.index,
-                            y=plot_df["RSI"],
-                            name="RSI (14)",
-                            line=dict(color="#7C3AED", width=1.5),
-                        ),
+                        go.Scatter(x=plot_df.index, y=plot_df["RSI"], name="RSI (14)", line=dict(color="#7C3AED", width=1.6)),
                         row=current_row,
                         col=1,
                     )
@@ -1668,22 +1539,12 @@ else:
 
                 if can_plot_macd:
                     fig.add_trace(
-                        go.Scatter(
-                            x=plot_df.index,
-                            y=plot_df["MACD"],
-                            name="MACD",
-                            line=dict(color=COLOR_PRIMARY, width=1.5),
-                        ),
+                        go.Scatter(x=plot_df.index, y=plot_df["MACD"], name="MACD", line=dict(color=COLOR_PRIMARY, width=1.5)),
                         row=current_row,
                         col=1,
                     )
                     fig.add_trace(
-                        go.Scatter(
-                            x=plot_df.index,
-                            y=plot_df["MACD_Signal"],
-                            name="Signal",
-                            line=dict(color="#EA580C", width=1.5),
-                        ),
+                        go.Scatter(x=plot_df.index, y=plot_df["MACD_Signal"], name="Signal", line=dict(color=COLOR_TEAL, width=1.5)),
                         row=current_row,
                         col=1,
                     )
@@ -1691,193 +1552,152 @@ else:
                         x=plot_df.index,
                         y=plot_df["MACD_Hist"],
                         name="MACD Hist",
-                        marker_color="rgba(148, 163, 184, 0.65)",
+                        marker_color="rgba(129, 140, 248, 0.55)",
                         row=current_row,
                         col=1,
                     )
 
-                style_plotly_figure(fig, height=640 if rows_needed >= 3 else 500)
+                style_plotly_figure(fig, height=560 if rows_needed >= 3 else 450)
                 st.plotly_chart(fig, width="stretch", config={"displaylogo": False})
+
+                p_last = float(plot_df["Close"].iloc[-1])
+                p_first = float(plot_df["Close"].iloc[0])
+                p_pct = ((p_last - p_first) / p_first) * 100.0 if p_first != 0 else 0.0
+                pm1, pm2, pm3, pm4 = st.columns(4)
+                pm1.metric("Window End Close", _format_money(p_last, currency), delta=f"{p_pct:+.2f}%")
+                pm2.metric("Window High", _format_money(float(plot_df["High"].max()), currency))
+                pm3.metric("Window Low", _format_money(float(plot_df["Low"].min()), currency))
+                avg_vol = plot_df["Volume"].dropna().mean()
+                pm4.metric("Avg Volume (Window)", f"{int(avg_vol):,}" if pd.notna(avg_vol) else "N/A")
 
             st.divider()
 
-            # E. Technical Indicator Cards (SMA, RSI, MACD)
-            st.markdown("#### Technical Indicators Explained")
+            st.markdown("### Technical Indicators")
             ind_exp = stored["indicator_explanations"]
-            st.caption(
-                f"Calculated on full available daily history as of `{ind_exp.get('as_of_date', 'N/A')}`. "
-                "Indicators describe historical price action and are NOT guaranteed buy/sell signals."
-            )
+            st.caption(f"Calculated as of `{ind_exp.get('as_of_date', 'N/A')}`. Historical descriptions only, not investment signals.")
 
             ic1, ic2, ic3 = st.columns(3)
             with ic1:
                 sma_blk = ind_exp.get("sma", {})
                 with st.container(border=True):
-                    st.markdown("##### Moving Averages (SMA 20 & 50)")
+                    st.markdown("#### Moving Averages (SMA 20/50)")
                     if sma_blk.get("available") and sma_blk.get("sma50") is not None:
                         v20, v50 = sma_blk["sma20"], sma_blk["sma50"]
-                        obs_badge = (
-                            badge_html("▲ Uptrend (20 > 50)", "positive")
-                            if v20 > v50
-                            else badge_html("▼ Soft Trend (20 < 50)", "negative")
+                        st.markdown(
+                            badge_html("Uptrend (20 > 50)" if v20 > v50 else "Soft Trend (20 < 50)", "positive" if v20 > v50 else "negative"),
+                            unsafe_allow_html=True,
                         )
-                        st.markdown(obs_badge, unsafe_allow_html=True)
-                        st.metric("SMA 20 vs SMA 50", f"{v20:,.2f}", delta=f"{((v20 - v50) / v50) * 100:+.2f}% vs SMA 50")
+                        st.metric("SMA 20", f"{v20:,.2f}", delta=f"{((v20 - v50) / v50) * 100:+.2f}% vs SMA 50")
                     elif sma_blk.get("available"):
-                        st.markdown(badge_html("SMA 20 Only", "neutral"), unsafe_allow_html=True)
                         st.metric("SMA 20", f"{sma_blk['sma20']:,.2f}")
                     else:
                         st.markdown(badge_html("Insufficient Data", "warning"), unsafe_allow_html=True)
                     st.write(sma_blk.get("plain_english", "N/A"))
-                    with st.expander("What does this mean?"):
-                        st.write(sma_blk.get("what_it_means", ""))
-                        st.caption(sma_blk.get("result", ""))
 
             with ic2:
                 rsi_blk = ind_exp.get("rsi", {})
                 with st.container(border=True):
-                    st.markdown("##### Relative Strength Index (RSI 14)")
+                    st.markdown("#### RSI (14-Day)")
                     if rsi_blk.get("available"):
                         render_rsi_scale_bar(rsi_blk["value"])
                     else:
                         st.markdown(badge_html("Insufficient Data", "warning"), unsafe_allow_html=True)
                     st.write(rsi_blk.get("plain_english", "N/A"))
-                    with st.expander("What does this mean?"):
-                        st.write(rsi_blk.get("what_it_means", ""))
-                        st.caption(rsi_blk.get("result", ""))
 
             with ic3:
                 macd_blk = ind_exp.get("macd", {})
                 with st.container(border=True):
-                    st.markdown("##### Momentum (MACD 12/26/9)")
+                    st.markdown("#### MACD (12/26/9)")
                     if macd_blk.get("available"):
                         m_val, s_val = macd_blk["macd"], macd_blk["signal"]
-                        m_badge = (
-                            badge_html("▲ Above Signal", "positive")
-                            if m_val > s_val
-                            else badge_html("▼ Below Signal", "negative")
+                        st.markdown(
+                            badge_html("Above Signal" if m_val > s_val else "Below Signal", "positive" if m_val > s_val else "negative"),
+                            unsafe_allow_html=True,
                         )
-                        st.markdown(m_badge, unsafe_allow_html=True)
                         st.metric("MACD Line", f"{m_val:.3f}", delta=f"Signal {s_val:.3f}")
                     else:
                         st.markdown(badge_html("Insufficient Data", "warning"), unsafe_allow_html=True)
                     st.write(macd_blk.get("plain_english", "N/A"))
-                    with st.expander("What does this mean?"):
-                        st.write(macd_blk.get("what_it_means", ""))
-                        st.caption(macd_blk.get("result", ""))
 
             st.divider()
 
-            # B & D. Period Returns & Year-by-Year Performance
-            st.markdown("#### Historical Performance & Calendar Year Returns")
-            st.caption(f"Price basis: **{stored['price_adjustment']}**. Incomplete periods are marked accordingly.")
+            st.markdown("### Historical Returns & Risk")
+            st.caption(f"Price basis: {stored['price_adjustment']}.")
 
-            perf_col1, perf_col2 = st.columns([1.05, 1.35])
+            perf_col1, perf_col2 = st.columns([1.0, 1.3])
             with perf_col1:
-                st.markdown("##### Standard Return Periods")
                 ret_df = stored["period_returns_df"]
                 if ret_df is not None and not ret_df.empty:
                     disp_ret = ret_df.copy()
                     disp_ret["Performance"] = disp_ret.apply(
                         lambda r: (
-                            f"▲ {r['Return (%)']:+.2f}%"
-                            if pd.notna(r["Return (%)"]) and r["Return (%)"] > 0
-                            else (
-                                f"▼ {r['Return (%)']:+.2f}%"
-                                if pd.notna(r["Return (%)"]) and r["Return (%)"] < 0
-                                else ("0.00%" if pd.notna(r["Return (%)"]) else r["Status"])
-                            )
+                            f"{r['Return (%)']:+.2f}%"
+                            if pd.notna(r["Return (%)"])
+                            else r["Status"]
                         ),
                         axis=1,
                     )
                     st.dataframe(disp_ret[["Period", "Reference Date", "Performance"]], width="stretch", hide_index=True)
                 else:
-                    st.info("Historical return periods are unavailable.")
+                    st.info("Period return history unavailable.")
 
             with perf_col2:
-                st.markdown("##### Calendar Year-by-Year Returns")
                 yr_df = stored["yearly_perf_df"]
                 if yr_df is not None and not yr_df.empty:
-                    yr_chart_colors = [COLOR_POSITIVE if v >= 0 else COLOR_NEGATIVE for v in yr_df["Return (%)"]]
+                    yr_colors = [COLOR_POSITIVE if v >= 0 else COLOR_NEGATIVE for v in yr_df["Return (%)"]]
                     fig_yr = go.Figure(
                         go.Bar(
                             x=yr_df["Year"],
                             y=yr_df["Return (%)"],
-                            marker_color=yr_chart_colors,
+                            marker_color=yr_colors,
                             text=[f"{v:+.1f}%" for v in yr_df["Return (%)"]],
                             textposition="outside",
                             name="Annual Return (%)",
                         )
                     )
-                    style_plotly_figure(fig_yr, height=340)
+                    style_plotly_figure(fig_yr, title="Calendar Year Returns (%)", height=320)
                     fig_yr.update_yaxes(title_text="Return (%)")
-                    fig_yr.update_xaxes(title_text="Calendar Year")
+                    fig_yr.update_xaxes(title_text="Year")
                     st.plotly_chart(fig_yr, width="stretch", config={"displaylogo": False})
-
-                    with st.expander("View Year-by-Year Return Table"):
-                        disp_yr = yr_df.drop(columns=["SortYear"]).copy()
-                        disp_yr["Direction"] = disp_yr.apply(
-                            lambda r: f"▲ {r['Direction']}" if r["Return (%)"] > 0 else (f"▼ {r['Direction']}" if r["Return (%)"] < 0 else r["Direction"]),
-                            axis=1,
-                        )
-                        st.dataframe(disp_yr, width="stretch", hide_index=True)
                 else:
-                    st.info("At least two calendar years of history are needed to compute annual returns.")
+                    st.info("At least two calendar years of data are needed for yearly bars.")
 
-            st.divider()
-
-            # F. Basic Risk Analysis
-            st.markdown("#### Basic Risk Analysis")
             risk_window = calculate_basic_risk(plot_df) if not plot_df.empty and not is_intraday_1d else stored["risk_full"]
             if risk_window.get("available"):
                 rc1, rc2, rc3, rc4 = st.columns(4)
-                rc1.metric("Typical Daily Swing", f"±{risk_window['daily_volatility_pct']:.2f}%")
-                rc2.metric("Max Decline (Drawdown)", f"{risk_window['max_drawdown_pct']:.2f}%")
-                rc3.metric("Largest Daily Gain", f"▲ {risk_window['largest_gain_pct']:+.2f}%", delta=risk_window["largest_gain_date"])
-                rc4.metric("Largest Daily Loss", f"▼ {risk_window['largest_loss_pct']:+.2f}%", delta=risk_window["largest_loss_date"])
+                rc1.metric("Daily Volatility", f"±{risk_window['daily_volatility_pct']:.2f}%", help="Average magnitude of daily price swings.")
+                rc2.metric("Max Drawdown", f"{risk_window['max_drawdown_pct']:.2f}%", help="Worst historical peak-to-bottom drop in this window.")
+                rc3.metric("Best Single Day", f"{risk_window['largest_gain_pct']:+.2f}%", delta=risk_window["largest_gain_date"])
+                rc4.metric("Worst Single Day", f"{risk_window['largest_loss_pct']:+.2f}%", delta=risk_window["largest_loss_date"])
 
-                with st.container(border=True):
-                    st.markdown(f"- {risk_window['volatility_explanation']}")
-                    st.markdown(f"- {risk_window['drawdown_explanation']}")
-                    st.markdown(f"- {risk_window['extremes_explanation']}")
-                    st.caption("Historical risk measurements reflect past price swings and do not guarantee future risk levels.")
+                st.markdown(f"- {risk_window['volatility_explanation']}")
+                st.markdown(f"- {risk_window['drawdown_explanation']}")
+                st.markdown(f"- {risk_window['extremes_explanation']}")
             else:
-                st.info("Not enough daily observations in this window to measure price fluctuation and drawdown risk.")
+                st.info("Not enough daily observations in this window to compute risk metrics.")
 
-            render_callout(
-                "What do these charts and indicators tell me?",
-                "Period returns show how much the stock rose or fell over fixed timelines, while volatility and drawdown show how bumpy the ride was. "
-                "SMA tracks trend direction; RSI and MACD describe short-term momentum without predicting future prices.",
-                accent_color=SECTION_ACCENTS["Market & Stock Analysis"],
-            )
-            render_glossary_expander()
-
-        # ==========================================
-        # SECTION 3: FINANCIAL HEALTH
-        # ==========================================
-        elif active_section == "💼 Financial Health":
+        # ------------------------------------------
+        # 3. FINANCIAL HEALTH
+        # ------------------------------------------
+        elif active_section == "Financial Health":
             render_section_header(
-                "💼",
                 "Financial Health",
-                f"Periodic accounting statements (separate from share prices). Reporting currency: {fin_currency or 'Data unavailable'}.",
-                section_name="Financial Health",
+                f"Periodic accounting statements in reporting currency: {fin_currency or 'Data unavailable'}.",
             )
 
             fin_view = _pill_selector(
-                "Statement Frequency",
+                "Reporting Frequency",
                 options=["Annual", "Quarterly"],
                 default="Annual",
                 key="fin_freq_radio",
             )
             is_q = fin_view == "Quarterly"
             if is_q:
-                st.info("Quarterly figures cover ~3-month periods and should not be compared directly to 12-month annual totals.")
+                st.caption("Quarterly figures cover ~3-month periods and differ from 12-month annual totals.")
 
             fin_data = stored["quarterly_fin"] if is_q else stored["annual_fin"]
             if not fin_data.get("available"):
-                st.warning(
-                    f"{fin_view} financial statements are unavailable from Yahoo Finance for '{stored['symbol']}'."
-                )
+                st.warning(f"{fin_view} financial statements are unavailable from Yahoo Finance for '{stored['symbol']}'.")
             else:
                 fin_tbl = fin_data["table"]
                 latest_fin = fin_data["latest"]
@@ -1886,28 +1706,26 @@ else:
                 fc1.metric(
                     f"Revenue ({latest_fin['Period Ending']})",
                     format_large_number(latest_fin.get("Revenue"), fin_currency),
-                    delta=f"{latest_fin['Revenue Growth (%)']:+.2f}%"
-                    if pd.notna(latest_fin.get("Revenue Growth (%)"))
-                    else None,
+                    delta=f"{latest_fin['Revenue Growth (%)']:+.2f}%" if pd.notna(latest_fin.get("Revenue Growth (%)")) else None,
+                    help="Total business revenue before expenses.",
                 )
                 fc2.metric(
                     "Net Profit / Loss",
                     format_large_number(latest_fin.get("Net Profit / Loss"), fin_currency),
-                    delta=f"{latest_fin['Profit Growth (%)']:+.2f}%"
-                    if pd.notna(latest_fin.get("Profit Growth (%)"))
-                    else None,
+                    delta=f"{latest_fin['Profit Growth (%)']:+.2f}%" if pd.notna(latest_fin.get("Profit Growth (%)")) else None,
+                    help="Bottom-line profit after all expenses and taxes.",
                 )
                 fc3.metric(
                     "Profit Margin",
                     f"{latest_fin['Profit Margin (%)']:.2f}%" if pd.notna(latest_fin.get("Profit Margin (%)")) else "Data unavailable",
+                    help="Percentage of revenue converted into net profit.",
                 )
 
                 fc4, fc5, fc6 = st.columns(3)
                 fc4.metric("Total Debt", format_large_number(latest_fin.get("Total Debt"), fin_currency))
                 fc5.metric("Total Assets", format_large_number(latest_fin.get("Total Assets"), fin_currency))
-                fc6.metric("Latest Reporting Date", latest_fin["Period Ending"])
+                fc6.metric("Latest Period End", latest_fin["Period Ending"])
 
-                # Interactive Revenue, Net Profit, and Total Debt bar chart
                 fig_fin = go.Figure()
                 if fin_tbl["Revenue"].notna().any():
                     fig_fin.add_bar(x=fin_tbl["Period Ending"], y=fin_tbl["Revenue"], name="Revenue", marker_color=COLOR_PRIMARY)
@@ -1915,64 +1733,33 @@ else:
                     fig_fin.add_bar(x=fin_tbl["Period Ending"], y=fin_tbl["Net Profit / Loss"], name="Net Profit / Loss", marker_color=COLOR_POSITIVE)
                 if fin_tbl["Total Debt"].notna().any():
                     fig_fin.add_bar(x=fin_tbl["Period Ending"], y=fin_tbl["Total Debt"], name="Total Debt", marker_color=COLOR_WARNING)
-                style_plotly_figure(
-                    fig_fin,
-                    title=f"{fin_view} Revenue, Profit & Debt ({fin_currency or 'Local Currency'})",
-                    height=380,
-                )
+                style_plotly_figure(fig_fin, title=f"{fin_view} Revenue, Profit & Debt ({fin_currency or 'Local Currency'})", height=360)
                 fig_fin.update_layout(barmode="group")
-                fig_fin.update_xaxes(title_text="Fiscal Period Ending")
+                fig_fin.update_xaxes(title_text="Fiscal Period")
                 fig_fin.update_yaxes(title_text=f"Amount ({fin_currency or 'Currency'})")
                 st.plotly_chart(fig_fin, width="stretch", config={"displaylogo": False})
 
-                st.markdown("#### What These Financial Results Mean")
-                with st.container(border=True):
-                    for obs in fin_data["observations"]:
-                        st.markdown(f"- {obs}")
+                st.markdown("### Key Financial Observations")
+                for obs in fin_data["observations"]:
+                    st.markdown(f"- {obs}")
 
-                with st.expander("View Formatted Financial Statement Table", expanded=True):
-                    display_fin = pd.DataFrame({"Period Ending": fin_tbl["Period Ending"]})
-                    display_fin["Revenue"] = fin_tbl["Revenue"].apply(lambda v: format_large_number(v, fin_currency))
-                    display_fin["Net Profit / Loss"] = fin_tbl["Net Profit / Loss"].apply(lambda v: format_large_number(v, fin_currency))
-                    display_fin["Total Debt"] = fin_tbl["Total Debt"].apply(lambda v: format_large_number(v, fin_currency))
-                    display_fin["Total Assets"] = fin_tbl["Total Assets"].apply(lambda v: format_large_number(v, fin_currency))
-                    display_fin["Profit Margin (%)"] = fin_tbl["Profit Margin (%)"].apply(
-                        lambda v: f"{v:.2f}%" if pd.notna(v) else "Data unavailable"
-                    )
-                    display_fin["Revenue Growth (%)"] = fin_tbl["Revenue Growth (%)"].apply(
-                        lambda v: f"{v:+.2f}%" if pd.notna(v) else "Data unavailable"
-                    )
-                    display_fin["Profit Growth (%)"] = fin_tbl["Profit Growth (%)"].apply(
-                        lambda v: f"{v:+.2f}%" if pd.notna(v) else "Data unavailable"
-                    )
-                    st.dataframe(display_fin, width="stretch", hide_index=True)
+                display_fin = pd.DataFrame({"Period Ending": fin_tbl["Period Ending"]})
+                display_fin["Revenue"] = fin_tbl["Revenue"].apply(lambda v: format_large_number(v, fin_currency))
+                display_fin["Net Profit / Loss"] = fin_tbl["Net Profit / Loss"].apply(lambda v: format_large_number(v, fin_currency))
+                display_fin["Total Debt"] = fin_tbl["Total Debt"].apply(lambda v: format_large_number(v, fin_currency))
+                display_fin["Total Assets"] = fin_tbl["Total Assets"].apply(lambda v: format_large_number(v, fin_currency))
+                display_fin["Profit Margin (%)"] = fin_tbl["Profit Margin (%)"].apply(lambda v: f"{v:.2f}%" if pd.notna(v) else "Data unavailable")
+                display_fin["Revenue Growth (%)"] = fin_tbl["Revenue Growth (%)"].apply(lambda v: f"{v:+.2f}%" if pd.notna(v) else "Data unavailable")
+                display_fin["Profit Growth (%)"] = fin_tbl["Profit Growth (%)"].apply(lambda v: f"{v:+.2f}%" if pd.notna(v) else "Data unavailable")
+                st.dataframe(display_fin, width="stretch", hide_index=True)
 
-                with st.expander("Beginner Guide: Financial Terms Explained"):
-                    st.markdown(
-                        "- **Revenue:** Total money earned from business sales before expenses.\n"
-                        "- **Net Profit / Loss:** Earnings remaining after all costs, interest, and taxes.\n"
-                        "- **Total Debt:** Borrowed funds. Debt is common in business and does not automatically indicate poor health.\n"
-                        "- **Total Assets:** Everything of value owned or controlled by the company.\n"
-                        "- **Profit Margin:** Profit kept from every 100 units of revenue."
-                    )
-
-            render_callout(
-                "What do these financial statements tell me?",
-                "Consistent revenue growth shows customer demand, rising net profit shows efficient operations, "
-                "and manageable debt compared to assets suggests financial resilience during slower economic periods.",
-                accent_color=SECTION_ACCENTS["Financial Health"],
-            )
-            render_glossary_expander()
-
-        # ==========================================
-        # SECTION 4: NEWS ANALYSIS & EVIDENCE VERIFICATION
-        # ==========================================
-        elif active_section == "📰 News & Verification":
+        # ------------------------------------------
+        # 4. NEWS & VERIFICATION
+        # ------------------------------------------
+        elif active_section == "News":
             render_section_header(
-                "📰",
-                "News & Verification",
-                "Headline sentiment tone scored via TextBlob alongside separate corroboration checks against official filings and independent sources.",
-                section_name="News & Verification",
+                "News",
+                "Headline wording tone paired separately with evidence verification across official and independent sources.",
             )
 
             sentiment_error = stored.get("sentiment_error")
@@ -1983,6 +1770,26 @@ else:
             elif news_df is None or news_df.empty:
                 st.info(f"No recent news headlines available from Yahoo Finance for '{stored['symbol']}'.")
             else:
+                f1, f2, f3 = st.columns([1.2, 1.6, 1.0])
+                with f1:
+                    tone_filter = st.selectbox("Tone", options=["All news", "Positive", "Negative", "Neutral"], key="news_tone_filter")
+                with f2:
+                    ev_filter = st.selectbox(
+                        "Evidence Status",
+                        options=[
+                            "All evidence statuses",
+                            "With supporting evidence only",
+                            "Official confirmation found",
+                            "Supported by multiple independent sources",
+                            "Reported but not officially confirmed",
+                            "Conflicting information found",
+                            "Unable to verify",
+                        ],
+                        key="news_ev_filter",
+                    )
+                with f3:
+                    sort_order = st.selectbox("Sort", options=["Newest First", "Oldest First"], key="news_sort_order")
+
                 summary, avg_pol = get_sentiment_summary(news_df)
                 total_n = len(news_df)
                 pos_pct = (news_df["Sentiment"] == "Positive").mean() * 100.0
@@ -1996,10 +1803,10 @@ else:
 
                 n1, n2, n3, n4, n5 = st.columns(5)
                 n1.metric("Articles Analyzed", str(total_n))
-                n2.metric("Positive Tone", f"{pos_pct:.0f}%")
-                n3.metric("Negative Tone", f"{neg_pct:.0f}%")
-                n4.metric("Neutral Tone", f"{neu_pct:.0f}%")
-                n5.metric("With Supporting Evidence", f"{verified_count} / {total_n}")
+                n2.metric("Positive", f"{pos_pct:.0f}%")
+                n3.metric("Negative", f"{neg_pct:.0f}%")
+                n4.metric("Neutral", f"{neu_pct:.0f}%")
+                n5.metric("Corroborated", f"{verified_count} / {total_n}")
 
                 if avg_pol is None:
                     st.info("Sentiment data could not be computed.")
@@ -2012,45 +1819,10 @@ else:
 
                 counts = news_df["Sentiment"].value_counts().reset_index()
                 counts.columns = ["Sentiment", "Count"]
-                colour_map = {"Positive": COLOR_POSITIVE, "Negative": COLOR_NEGATIVE, "Neutral": "#64748B"}
-                fig_bar = px.bar(
-                    counts,
-                    x="Sentiment",
-                    y="Count",
-                    color="Sentiment",
-                    color_discrete_map=colour_map,
-                )
-                style_plotly_figure(fig_bar, title="Headline Tone Distribution", height=300)
+                colour_map = {"Positive": COLOR_POSITIVE, "Negative": COLOR_NEGATIVE, "Neutral": "#818CF8"}
+                fig_bar = px.bar(counts, x="Sentiment", y="Count", color="Sentiment", color_discrete_map=colour_map)
+                style_plotly_figure(fig_bar, title="Headline Tone Distribution", height=280)
                 st.plotly_chart(fig_bar, width="stretch", config={"displaylogo": False})
-
-                # Interactive News Filters & Date Sort
-                f1, f2, f3 = st.columns([1.2, 1.6, 1.0])
-                with f1:
-                    tone_filter = st.selectbox(
-                        "Filter by Tone",
-                        options=["All news", "Positive", "Negative", "Neutral"],
-                        key="news_tone_filter",
-                    )
-                with f2:
-                    ev_filter = st.selectbox(
-                        "Filter by Evidence Status",
-                        options=[
-                            "All evidence statuses",
-                            "With supporting evidence only",
-                            "Official confirmation found",
-                            "Supported by multiple independent sources",
-                            "Reported but not officially confirmed",
-                            "Conflicting information found",
-                            "Unable to verify",
-                        ],
-                        key="news_ev_filter",
-                    )
-                with f3:
-                    sort_order = st.selectbox(
-                        "Sort by Date",
-                        options=["Newest First", "Oldest First"],
-                        key="news_sort_order",
-                    )
 
                 filtered_news = news_df.copy()
                 if tone_filter != "All news":
@@ -2067,109 +1839,135 @@ else:
                 if sort_order == "Oldest First":
                     filtered_news = filtered_news.iloc[::-1]
 
-                st.markdown(f"#### Financial News Feed ({len(filtered_news)} showing)")
+                st.markdown(f"### Articles ({len(filtered_news)} showing)")
                 if filtered_news.empty:
                     st.info("No articles match the selected filters.")
                 else:
                     for _, row in filtered_news.iterrows():
                         s_tag = row["Sentiment"]
                         s_variant = "positive" if s_tag == "Positive" else ("negative" if s_tag == "Negative" else "neutral")
-                        s_text = "▲ Positive" if s_tag == "Positive" else ("▼ Negative" if s_tag == "Negative" else "■ Neutral")
-
                         ev_status = row.get("EvidenceStatus", "Unable to verify")
-                        if ev_status == "Official confirmation found":
-                            ev_variant = "positive"
-                        elif ev_status == "Supported by multiple independent sources":
-                            ev_variant = "primary"
-                        elif ev_status == "Conflicting information found":
-                            ev_variant = "warning"
-                        elif ev_status == "Reported but not officially confirmed":
-                            ev_variant = "neutral"
-                        else:
-                            ev_variant = "warning"
-
+                        ev_variant = (
+                            "positive"
+                            if ev_status == "Official confirmation found"
+                            else (
+                                "info"
+                                if ev_status == "Supported by multiple independent sources"
+                                else ("neutral" if ev_status == "Reported but not officially confirmed" else "warning")
+                            )
+                        )
                         with st.container(border=True):
                             if row.get("Link"):
                                 st.markdown(f"**[{row['Headline']}]({row['Link']})**")
                             else:
                                 st.markdown(f"**{row['Headline']}**")
                             st.markdown(
-                                badge_html(f"{s_text} ({row['polarity']:+.2f})", s_variant)
+                                badge_html(f"{s_tag} ({row['polarity']:+.2f})", s_variant)
                                 + " "
                                 + badge_html(ev_status, ev_variant)
-                                + f' <span style="font-size:0.8rem; opacity:0.78;">• {row.get("Publisher", "Unknown")} • {row.get("Published", "Date unavailable")}</span>',
+                                + f' <span style="font-size:12px; color:#475569;">· {row.get("Publisher", "Unknown")} · {row.get("Published", "Date unavailable")}</span>',
                                 unsafe_allow_html=True,
                             )
-                            st.caption(
-                                f"Tone: {row.get('SentimentExplanation', '')} | "
-                                f"Verification: {row.get('EvidenceExplanation', '')}"
-                            )
+                            st.caption(f"{row.get('SentimentExplanation', '')} | {row.get('EvidenceExplanation', '')}")
                             links = row.get("SupportingLinks") or []
                             if links:
-                                link_md = " | ".join(f"[{lbl}]({url})" for lbl, url in links)
-                                st.markdown(f"**Supporting sources:** {link_md}")
+                                st.markdown("Supporting sources: " + " · ".join(f"[{lbl}]({url})" for lbl, url in links))
 
-            render_callout(
-                "How should I read News Sentiment and Evidence Status?",
-                "Sentiment measures only whether headline wording leans positive, neutral, or negative. "
-                "Evidence Status separately tells you whether a claim is backed by official filings, multiple independent outlets, or remains unverified.",
-                accent_color=SECTION_ACCENTS["News & Verification"],
-            )
-            render_glossary_expander()
-
-        # ==========================================
-        # SECTION 6: BACKTESTING (PRESERVED LOGIC, POLISHED UI)
-        # ==========================================
-        elif active_section == "🧪 Backtesting":
+        # ------------------------------------------
+        # 5. BACKTESTING
+        # ------------------------------------------
+        elif active_section == "Backtesting":
             render_section_header(
-                "🧪",
-                "SMA 20/50 Crossover Backtest",
-                "Educational simulation: 100% invested when SMA 20 crosses above SMA 50, and 100% cash otherwise (assumes zero fees, zero slippage, daily close execution).",
-                section_name="Backtesting",
+                "Backtesting",
+                "SMA 20/50 crossover simulation (100% invested when SMA 20 > SMA 50, zero fees, daily close execution).",
             )
 
-            if not show_sma:
-                st.info(
-                    "The crossover backtest strategy uses SMA (20/50). "
-                    "Enable 'Show SMA (20/50)' in the sidebar's Indicator Display Options to activate the backtest."
+            bc1, bc2, bc3 = st.columns([1.2, 1.0, 1.0])
+            with bc1:
+                bt_capital = st.number_input(
+                    "Starting Capital",
+                    min_value=1000.0,
+                    max_value=10000000.0,
+                    value=float(stored["initial_capital"]),
+                    step=1000.0,
+                    format="%.2f",
+                    key="bt_capital_input",
                 )
-            elif stored["bt_error"]:
-                st.warning(f"Backtest cannot be completed: {stored['bt_error']}")
+            with bc2:
+                bt_start = st.date_input("Backtest Start Date", value=stored["bt_start_date"], key="bt_start_date")
+            with bc3:
+                bt_end = st.date_input("Backtest End Date", value=stored["bt_end_date"], key="bt_end_date")
+
+            is_bt_date_valid, bt_date_err = validate_date_range(bt_start, bt_end)
+            if not is_bt_date_valid:
+                st.error(f"Invalid backtest date range: {bt_date_err}")
             else:
-                metrics = stored["metrics"]
-                portfolio_df = stored["portfolio_df"]
-                trade_df = stored["trade_df"]
-                bt_processed_df = stored["bt_processed_df"]
+                if bt_start != stored["bt_start_date"] or bt_end != stored["bt_end_date"]:
+                    with st.spinner(f"Updating backtest window for {stored['symbol']}..."):
+                        try:
+                            new_bt_df, _ = cached_fetch_data(stored["symbol"], bt_start, bt_end)
+                            ok_bt, ok_bt_err = validate_ohlcv_dataframe(new_bt_df)
+                            if not ok_bt:
+                                stored["bt_error"] = f"No usable price data in range ({ok_bt_err})."
+                            elif not check_analysis_readiness(new_bt_df)["backtest"]:
+                                stored["bt_error"] = "SMA 20/50 crossover backtest requires at least 51 trading days of data."
+                            else:
+                                stored["bt_raw_df"] = new_bt_df
+                                p_df, t_df, proc_df, m_dict = run_backtest(new_bt_df, initial_cash=float(bt_capital))
+                                stored["portfolio_df"] = p_df
+                                stored["trade_df"] = t_df
+                                stored["bt_processed_df"] = proc_df
+                                stored["metrics"] = m_dict
+                                stored["initial_capital"] = float(bt_capital)
+                                stored["bt_error"] = None
+                            stored["bt_start_date"] = bt_start
+                            stored["bt_end_date"] = bt_end
+                        except Exception as exc:
+                            stored["bt_error"] = str(exc)
+                elif float(bt_capital) != stored["initial_capital"]:
+                    if not check_analysis_readiness(stored["bt_raw_df"])["backtest"]:
+                        stored["initial_capital"] = float(bt_capital)
+                    else:
+                        try:
+                            p_df, t_df, proc_df, m_dict = run_backtest(
+                                stored["bt_raw_df"], initial_cash=float(bt_capital)
+                            )
+                            stored["portfolio_df"] = p_df
+                            stored["trade_df"] = t_df
+                            stored["bt_processed_df"] = proc_df
+                            stored["metrics"] = m_dict
+                            stored["initial_capital"] = float(bt_capital)
+                            stored["bt_error"] = None
+                        except ValueError as ve:
+                            stored["bt_error"] = str(ve)
+                        except Exception as exc:
+                            stored["bt_error"] = str(exc)
 
-                c1, c2, c3, c4, c5 = st.columns(5)
-                c1.metric("Starting Capital", _format_money(metrics["initial_capital"], currency))
-                c2.metric(
-                    "Final Portfolio Value",
-                    _format_money(metrics["final_value"], currency),
-                    delta=f"{metrics['strategy_return_pct']:+.2f}%",
-                )
-                c3.metric("Strategy Return", f"{metrics['strategy_return_pct']:+.2f}%")
-                c4.metric("Buy-and-Hold Return", f"{metrics['buy_hold_return_pct']:+.2f}%")
-                c5.metric("Simulated Trades", str(metrics["total_trades"]))
-
-                bt_fig = plot_backtest(portfolio_df, trade_df, bt_processed_df)
-                style_plotly_figure(bt_fig, title="Backtest: Portfolio Value vs. Stock Price & Signals", height=440)
-                st.plotly_chart(bt_fig, width="stretch", config={"displaylogo": False})
-
-                st.subheader("Simulated Trade Log")
-                if trade_df is not None and not trade_df.empty:
-                    disp_trades = trade_df.copy()
-                    disp_trades["Action"] = disp_trades["Action"].apply(
-                        lambda a: "▲ BUY" if a == "BUY" else ("▼ SELL" if a == "SELL" else a)
-                    )
-                    st.dataframe(disp_trades, width="stretch", hide_index=True)
+                if stored["bt_error"]:
+                    st.warning(f"Backtest cannot be completed: {stored['bt_error']}")
                 else:
-                    st.info("No buy/sell crossover signals occurred during the selected time period.")
+                    metrics = stored["metrics"]
+                    portfolio_df = stored["portfolio_df"]
+                    trade_df = stored["trade_df"]
+                    bt_processed_df = stored["bt_processed_df"]
 
-            render_callout(
-                "What does this backtest tell me?",
-                "Compare Strategy Return against Buy-and-Hold Return to see whether moving-average timing helped or hurt over your chosen historical dates. "
-                "Real trading also has brokerage fees and taxes, and past crossover signals do not guarantee future profits.",
-                accent_color=SECTION_ACCENTS["Backtesting"],
-            )
-            render_glossary_expander()
+                    c1, c2, c3, c4, c5 = st.columns(5)
+                    c1.metric("Starting Capital", _format_money(metrics["initial_capital"], currency))
+                    c2.metric(
+                        "Final Portfolio Value",
+                        _format_money(metrics["final_value"], currency),
+                        delta=f"{metrics['strategy_return_pct']:+.2f}%",
+                    )
+                    c3.metric("Strategy Return", f"{metrics['strategy_return_pct']:+.2f}%")
+                    c4.metric("Buy-and-Hold Return", f"{metrics['buy_hold_return_pct']:+.2f}%")
+                    c5.metric("Simulated Trades", str(metrics["total_trades"]))
+
+                    bt_fig = plot_backtest(portfolio_df, trade_df, bt_processed_df)
+                    style_plotly_figure(bt_fig, title="Portfolio Value vs. Stock Price & Signals", height=420)
+                    st.plotly_chart(bt_fig, width="stretch", config={"displaylogo": False})
+
+                    st.markdown("### Trade Log")
+                    if trade_df is not None and not trade_df.empty:
+                        st.dataframe(trade_df, width="stretch", hide_index=True)
+                    else:
+                        st.info("No buy/sell crossover signals occurred during the selected period.")

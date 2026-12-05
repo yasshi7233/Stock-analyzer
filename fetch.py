@@ -590,6 +590,97 @@ def fetch_sec_filings(ticker: str) -> list[dict]:
     return []
 
 
+MARKET_INDICES = [
+    ("NIFTY 50", "^NSEI"),
+    ("SENSEX", "^BSESN"),
+    ("NASDAQ Composite", "^IXIC"),
+    ("S&P 500", "^GSPC"),
+]
+
+
+def fetch_market_indices_snapshot() -> list[dict]:
+    """Fetches latest available index values and day-over-day changes using yfinance batch download."""
+    symbols = [sym for _, sym in MARKET_INDICES]
+    batch_df = pd.DataFrame()
+    try:
+        batch_df = yf.download(
+            symbols,
+            period="5d",
+            progress=False,
+            auto_adjust=False,
+            group_by="ticker",
+            threads=True,
+        )
+    except Exception:
+        batch_df = pd.DataFrame()
+
+    snapshots = []
+    for name, symbol in MARKET_INDICES:
+        entry = {
+            "name": name,
+            "symbol": symbol,
+            "price": None,
+            "change": None,
+            "change_pct": None,
+            "as_of": None,
+            "currency": "INR" if symbol in ("^NSEI", "^BSESN") else "USD",
+            "available": False,
+        }
+        try:
+            sub_df = pd.DataFrame()
+            if isinstance(batch_df, pd.DataFrame) and not batch_df.empty:
+                if isinstance(batch_df.columns, pd.MultiIndex) and symbol in batch_df.columns.levels[0]:
+                    sub_df = batch_df[symbol].copy()
+                elif not isinstance(batch_df.columns, pd.MultiIndex):
+                    sub_df = batch_df.copy()
+
+            if sub_df.empty:
+                sub_df = yf.Ticker(symbol).history(period="5d", auto_adjust=False)
+
+            cleaned = _clean_ohlcv_df(sub_df)
+            if not cleaned.empty:
+                latest_close = float(cleaned["Close"].iloc[-1])
+                prev_close = float(cleaned["Close"].iloc[-2]) if len(cleaned) >= 2 else None
+                entry["price"] = latest_close
+                entry["as_of"] = cleaned.index[-1].strftime("%Y-%m-%d")
+                entry["available"] = True
+                if prev_close and prev_close > 0:
+                    entry["change"] = latest_close - prev_close
+                    entry["change_pct"] = ((latest_close - prev_close) / prev_close) * 100.0
+        except Exception:
+            pass
+        snapshots.append(entry)
+    return snapshots
+
+
+def fetch_index_history(symbol: str, period: str = "1Y") -> pd.DataFrame:
+    """Fetches historical or intraday OHLCV data for a market index via yfinance."""
+    clean_sym = clean_ticker_input(symbol)
+    if not clean_sym:
+        return pd.DataFrame()
+
+    p = (period or "1Y").upper()
+    if p == "1D":
+        return fetch_intraday_session(clean_sym)
+
+    stock = yf.Ticker(clean_sym)
+    try:
+        if p == "1W":
+            df = stock.history(period="5d", interval="1h", auto_adjust=True)
+            if df is None or df.empty:
+                df = stock.history(period="5d", auto_adjust=True)
+        elif p == "1M":
+            df = stock.history(period="1mo", auto_adjust=True)
+        else:
+            df = stock.history(period="1y", auto_adjust=True)
+    except Exception as exc:
+        if _is_missing_ticker_exception(exc):
+            return pd.DataFrame()
+        raise classify_provider_error(exc) from exc
+
+    return _clean_ohlcv_df(df)
+
+
 def display_summary(df: pd.DataFrame, ticker: str, currency: str | None = None):
     """Displays a console summary of the stock data."""
     if df.empty:

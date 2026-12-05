@@ -577,3 +577,59 @@ def fetch_news_and_verification(
         "error": None,
         "rss_available": rss_available,
     }
+
+
+def fetch_market_news(limit: int = 8) -> list[dict]:
+    """Fetches recent genuine market headlines via Yahoo Finance search news with RSS fallback."""
+    collected: list[dict] = []
+    seen_titles: set[str] = set()
+
+    for query in ("stock market today", "Nifty Sensex market"):
+        try:
+            search_obj = yf.Search(query, max_results=0, news_count=10)
+            raw_news = getattr(search_obj, "news", None) or []
+        except Exception:
+            raw_news = []
+        if not isinstance(raw_news, list):
+            continue
+
+        for entry in raw_news:
+            parsed = _parse_yahoo_article(entry)
+            if not parsed:
+                continue
+            norm_key = _normalize_headline(parsed["Headline"])
+            if not norm_key or norm_key in seen_titles:
+                continue
+            seen_titles.add(norm_key)
+            collected.append(
+                {
+                    "Headline": parsed["Headline"],
+                    "Publisher": parsed["Publisher"],
+                    "Published": parsed["Published"],
+                    "PublishedDt": parsed["PublishedDt"],
+                    "Link": parsed["Link"],
+                }
+            )
+
+    if not collected:
+        rss_items, _ = _fetch_google_news_rss("stock market", is_indian_market=False)
+        for item in rss_items:
+            norm_key = _normalize_headline(item["Headline"])
+            if not norm_key or norm_key in seen_titles:
+                continue
+            seen_titles.add(norm_key)
+            collected.append(
+                {
+                    "Headline": item["Headline"],
+                    "Publisher": item["Publisher"],
+                    "Published": item["Published"],
+                    "PublishedDt": item["PublishedDt"],
+                    "Link": item["Link"],
+                }
+            )
+
+    collected.sort(
+        key=lambda item: item["PublishedDt"] or datetime(1970, 1, 1, tzinfo=timezone.utc),
+        reverse=True,
+    )
+    return collected[:limit]

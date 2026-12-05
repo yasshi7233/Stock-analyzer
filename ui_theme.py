@@ -1,30 +1,116 @@
-"""Centralized visual styling, dark-navy sidebar & light-dashboard theme, and UI components."""
+"""Centralized indigo-lavender-blue-teal fintech theme, typography, Plotly styling, and UI components."""
 
 import html
 import streamlit as st
 
-COLOR_PRIMARY = "#2563EB"
-COLOR_NAVY = "#101E35"
-COLOR_NAVY_HEADER = "#173B68"
-COLOR_NAVY_SURFACE = "#294567"
-COLOR_POSITIVE = "#16A34A"
+COLOR_BG = "#F0F2FC"
+COLOR_SIDEBAR = "#E7EAFB"
+COLOR_SURFACE = "#FFFFFF"
+COLOR_TEXT = "#1E1B4B"
+COLOR_MUTED = "#475569"
+COLOR_PRIMARY = "#4F46E5"
+COLOR_SECONDARY = "#818CF8"
+COLOR_TEAL = "#0D9488"
+COLOR_BLUE = "#2563EB"
+COLOR_POSITIVE = "#059669"
 COLOR_NEGATIVE = "#DC2626"
 COLOR_WARNING = "#D97706"
-COLOR_MUTED = "#64748B"
-COLOR_GRID = "#E2E8F0"
+COLOR_BORDER = "#C7D2FE"
 
-SECTION_ACCENTS = {
-    "Company Overview": "#2563EB",
-    "Market & Stock Analysis": "#0D9488",
-    "Financial Health": "#7C3AED",
-    "News & Verification": "#D97706",
-    "Compare Companies": "#0891B2",
-    "Backtesting": "#475569",
+_SEARCH_SVG_DATA_URI = (
+    "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' "
+    "viewBox='0 0 24 24' fill='none' stroke='%234F46E5' stroke-width='2.2' stroke-linecap='round' "
+    "stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cline x1='21' y1='21' "
+    "x2='16.65' y2='16.65'/%3E%3C/svg%3E\")"
+)
+
+SEARCHBOX_STYLE_OVERRIDES = {
+    "clear": {"color": "#4F46E5", "width": 16, "height": 16},
+    "dropdown": {"color": "#4F46E5", "width": 16, "height": 16},
+    "searchbox": {
+        "control": {
+            "backgroundColor": "#FFFFFF",
+            "backgroundImage": _SEARCH_SVG_DATA_URI,
+            "backgroundRepeat": "no-repeat",
+            "backgroundPosition": "10px center",
+            "backgroundSize": "15px 15px",
+            "paddingLeft": "26px",
+            "border": "1.5px solid #A5B4FC",
+            "borderColor": "#A5B4FC",
+            "borderRadius": "10px",
+            "minHeight": "40px",
+            "fontSize": "13.5px",
+            "boxShadow": "0 1px 4px rgba(79, 70, 229, 0.08)",
+        },
+        "menu": {
+            "backgroundColor": "#FFFFFF",
+            "border": "1px solid #C7D2FE",
+            "borderRadius": "10px",
+            "boxShadow": "0 8px 20px rgba(30, 27, 75, 0.10)",
+            "fontSize": "13px",
+            "zIndex": 999,
+        },
+        "option": {
+            "backgroundColor": "#FFFFFF",
+            "color": "#1E1B4B",
+            "highlightColor": "#EEF2FF",
+        },
+        "input": {"color": "#1E1B4B", "whiteSpace": "nowrap"},
+        "placeholder": {
+            "color": "#64748B",
+            "whiteSpace": "nowrap",
+            "overflow": "hidden",
+            "textOverflow": "ellipsis",
+        },
+        "singleValue": {"color": "#1E1B4B", "whiteSpace": "nowrap"},
+    },
+}
+
+GLOSSARY_TERMS = {
+    "Market Capitalization": "Total market value of all outstanding shares (Share Price × Total Shares).",
+    "Trading Volume": "Number of shares bought and sold during the period, indicating market activity.",
+    "Revenue": "Total money generated from selling products or services before deducting expenses.",
+    "Net Profit": "Earnings left after operating expenses, interest, and taxes.",
+    "Debt (Total Debt)": "Total borrowed money owed by the company to lenders and bondholders.",
+    "Profit Margin": "Share of revenue kept as net profit (Net Profit ÷ Revenue × 100).",
+    "SMA (Simple Moving Average)": "Average closing price over N trading days (such as 20 or 50) to smooth daily noise.",
+    "RSI (Relative Strength Index)": "Momentum scale from 0 to 100; values above 70 indicate sharp recent gains, below 30 sharp drops.",
+    "MACD": "Momentum gauge comparing short-term and longer-term moving price averages.",
+    "Historical Returns": "Percentage price change from the start of a timeframe to its end.",
+    "Maximum Drawdown": "Largest historical peak-to-trough percentage decline in the selected window.",
+    "Backtesting": "Simulating a rule on historical prices to observe past behavior; not a predictor of future returns.",
+}
+
+_SECTION_STYLES = {
+    "Company Overview": ("#4F46E5", "#EEF2FF", "grid"),
+    "Market Analysis": ("#0D9488", "#F0FDFA", "trend"),
+    "Financial Health": ("#2563EB", "#EFF6FF", "bars"),
+    "News": ("#7C3AED", "#F5F3FF", "news"),
+    "Compare Companies": ("#0891B2", "#ECFEFF", "compare"),
+    "Backtesting": ("#4338CA", "#EEF2FF", "clock"),
+}
+
+_SVG_ICONS = {
+    "grid": "<rect x='3' y='3' width='7' height='7' rx='1.5'/><rect x='14' y='3' width='7' height='7' rx='1.5'/><rect x='3' y='14' width='7' height='7' rx='1.5'/><rect x='14' y='14' width='7' height='7' rx='1.5'/>",
+    "trend": "<polyline points='22 7 13.5 15.5 8.5 10.5 2 17'/><polyline points='16 7 22 7 22 13'/>",
+    "bars": "<line x1='18' y1='20' x2='18' y2='10'/><line x1='12' y1='20' x2='12' y2='4'/><line x1='6' y1='20' x2='6' y2='14'/>",
+    "news": "<path d='M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2'/><line x1='10' y1='8' x2='18' y2='8'/><line x1='10' y1='12' x2='18' y2='12'/>",
+    "compare": "<polyline points='16 3 21 3 21 8'/><line x1='4' y1='20' x2='21' y2='3'/><polyline points='21 16 21 21 16 21'/><line x1='15' y1='15' x2='21' y2='21'/><line x1='4' y1='4' x2='9' y2='9'/>",
+    "clock": "<circle cx='12' cy='12' r='9'/><polyline points='12 7 12 12 15.5 14'/>",
 }
 
 
+def _svg_icon(name: str, color: str = "#4F46E5", size: int = 18) -> str:
+    """Returns a small inline monochrome SVG icon."""
+    body = _SVG_ICONS.get(name, _SVG_ICONS["grid"])
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" '
+        f'stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>'
+    )
+
+
 def inject_global_styles() -> None:
-    """Injects typography, spacing fixes, dark navy sidebar, and clean card styling."""
+    """Applies cohesive indigo-lavender-blue-teal fintech styling across sidebar and main workspace."""
     st.markdown(
         """
         <style>
@@ -32,585 +118,489 @@ def inject_global_styles() -> None:
 
         html, body, [class*="css"] {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            color: #1E1B4B;
+            font-size: 14px;
             -webkit-font-smoothing: antialiased;
         }
 
-        /* Main canvas: crisp off-white/slate with safe top clearance below Streamlit toolbar */
         [data-testid="stAppViewContainer"] {
-            background-color: #F1F5F9;
-            color: #0F172A;
+            background-color: #F0F2FC;
         }
         [data-testid="stHeader"] {
-            background: rgba(241, 245, 249, 0.88);
-            backdrop-filter: blur(6px);
+            background: rgba(240, 242, 252, 0.88);
+            backdrop-filter: blur(8px);
         }
         .block-container {
-            padding-top: 3.1rem !important;
+            padding-top: 2.8rem !important;
             padding-bottom: 2.5rem !important;
             padding-left: 2rem !important;
             padding-right: 2rem !important;
-            max-width: 1320px;
+            max-width: 1280px;
         }
 
-        /* Keep Streamlit sidebar collapse/expand control cleanly visible */
-        [data-testid="stSidebarCollapsedControl"] button,
-        [data-testid="stSidebarCollapseButton"] button {
-            border-radius: 8px !important;
+        /* --- Cohesive Lavender-Indigo Sidebar (#E7EAFB) --- */
+        section[data-testid="stSidebar"] {
+            background-color: #E7EAFB !important;
+            border-right: 1px solid #C7D2FE !important;
         }
-
-        /* --- Dark Navy Sidebar (#101E35) with compact spacing --- */
-        [data-testid="stSidebar"] {
-            background-color: #101E35 !important;
-            border-right: 1px solid #1E3557 !important;
-            color: #E2E8F0 !important;
+        section[data-testid="stSidebar"] > div:first-child {
+            background-color: #E7EAFB !important;
         }
-        [data-testid="stSidebar"] > div:first-child {
-            background-color: #101E35 !important;
+        @media (min-width: 769px) {
+            section[data-testid="stSidebar"][aria-expanded="true"] {
+                width: 274px !important;
+                min-width: 256px !important;
+                max-width: 288px !important;
+            }
         }
         [data-testid="stSidebarUserContent"] {
-            padding-top: 1rem !important;
-            padding-bottom: 1.25rem !important;
-            padding-left: 1rem !important;
-            padding-right: 1rem !important;
+            padding: 0.75rem 0.9rem 1.2rem 0.9rem !important;
         }
         [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
-            gap: 0.55rem !important;
-        }
-        [data-testid="stSidebar"] h1,
-        [data-testid="stSidebar"] h2,
-        [data-testid="stSidebar"] h3,
-        [data-testid="stSidebar"] label,
-        [data-testid="stSidebar"] p,
-        [data-testid="stSidebar"] span,
-        [data-testid="stSidebar"] div[data-testid="stMarkdownContainer"] {
-            color: #E2E8F0;
-        }
-        [data-testid="stSidebar"] .stCaptionContainer,
-        [data-testid="stSidebar"] small {
-            color: #94A3B8 !important;
+            gap: 0.44rem !important;
         }
         [data-testid="stSidebar"] hr {
-            margin: 0.55rem 0 !important;
-            border-color: #233C5E !important;
-        }
-
-        /* Sidebar Inputs & Selectboxes */
-        [data-testid="stSidebar"] [data-testid="stTextInput"] input,
-        [data-testid="stSidebar"] [data-testid="stNumberInput"] input,
-        [data-testid="stSidebar"] [data-testid="stDateInput"] input {
-            background-color: #172B47 !important;
-            color: #F8FAFC !important;
-            border: 1px solid #2F4F78 !important;
-            border-radius: 8px !important;
-            font-size: 0.88rem !important;
-        }
-        [data-testid="stSidebar"] [data-testid="stTextInput"] input::placeholder {
-            color: #94A3B8 !important;
-            opacity: 1 !important;
-        }
-        [data-testid="stSidebar"] [data-testid="stTextInput"] input:focus,
-        [data-testid="stSidebar"] [data-testid="stNumberInput"] input:focus {
-            border-color: #60A5FA !important;
-            box-shadow: 0 0 0 1px #60A5FA !important;
+            margin: 0.45rem 0 !important;
+            border-color: #C7D2FE !important;
         }
         [data-testid="stSidebar"] [data-baseweb="select"] > div {
-            background-color: #172B47 !important;
-            border: 1px solid #2F4F78 !important;
-            border-radius: 8px !important;
-            color: #F8FAFC !important;
-        }
-        [data-testid="stSidebar"] [data-baseweb="select"] span,
-        [data-testid="stSidebar"] [data-baseweb="select"] svg {
-            color: #E2E8F0 !important;
-            fill: #E2E8F0 !important;
-        }
-
-        /* Sidebar Buttons */
-        [data-testid="stSidebar"] button[kind="secondary"],
-        [data-testid="stSidebar"] [data-testid="stFormSubmitButton"] button {
-            background-color: #294567 !important;
-            color: #F8FAFC !important;
-            border: 1px solid #3B5E8C !important;
-            border-radius: 8px !important;
-            font-weight: 600 !important;
-            font-size: 0.86rem !important;
-            padding: 0.42rem 0.75rem !important;
-        }
-        [data-testid="stSidebar"] button[kind="secondary"]:hover,
-        [data-testid="stSidebar"] [data-testid="stFormSubmitButton"] button:hover {
-            background-color: #345680 !important;
-            border-color: #60A5FA !important;
-        }
-        [data-testid="stSidebar"] button[kind="primary"] {
-            background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
-            color: #FFFFFF !important;
-            border: 1px solid #3B82F6 !important;
+            background-color: #FFFFFF !important;
+            border: 1px solid #C7D2FE !important;
             border-radius: 9px !important;
-            font-weight: 600 !important;
-            font-size: 0.94rem !important;
-            padding: 0.58rem 1rem !important;
-            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35) !important;
-        }
-        [data-testid="stSidebar"] button[kind="primary"]:hover:not(:disabled) {
-            background: linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%) !important;
-            border-color: #60A5FA !important;
-        }
-        [data-testid="stSidebar"] button:disabled {
-            background: #1E324F !important;
-            color: #64748B !important;
-            border-color: #294567 !important;
-            box-shadow: none !important;
-            opacity: 0.78 !important;
+            color: #1E1B4B !important;
         }
 
-        /* Sidebar Expanders (#294567 active/header surface) */
-        [data-testid="stSidebar"] [data-testid="stExpander"] {
-            background-color: #162844 !important;
-            border: 1px solid #294567 !important;
-            border-radius: 10px !important;
-            overflow: hidden;
+        .sa-brand {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 4px 2px 8px 2px;
+            border-bottom: 1px solid #C7D2FE;
+            margin-bottom: 2px;
         }
-        [data-testid="stSidebar"] [data-testid="stExpander"] summary {
-            background-color: #294567 !important;
-            color: #F8FAFC !important;
-            padding: 0.48rem 0.75rem !important;
-            font-size: 0.86rem !important;
-            font-weight: 600 !important;
+        .sa-brand-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            border-radius: 9px;
+            background: linear-gradient(135deg, #4F46E5 0%, #0D9488 100%);
+            color: #FFFFFF;
+            flex-shrink: 0;
+            box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
         }
-        [data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {
-            background-color: #32537C !important;
-        }
-        [data-testid="stSidebar"] [data-testid="stExpander"] svg {
-            color: #CBD5E1 !important;
-            fill: #CBD5E1 !important;
-        }
-
-        /* Sidebar Alerts inside dark navy */
-        [data-testid="stSidebar"] [data-testid="stAlert"] {
-            background-color: #172B47 !important;
-            border: 1px solid #2F4F78 !important;
-            border-radius: 8px !important;
-            padding: 0.5rem 0.7rem !important;
-        }
-        [data-testid="stSidebar"] [data-testid="stAlert"] p {
-            color: #E2E8F0 !important;
-            font-size: 0.82rem !important;
-        }
-
-        /* --- Main Typography --- */
-        .block-container h1, .block-container h2, .block-container h3, .block-container h4 {
-            color: #0F172A;
-            letter-spacing: -0.015em;
+        .sa-brand-name {
+            font-size: 20px;
             font-weight: 700;
+            color: #1E1B4B;
+            letter-spacing: -0.02em;
+            line-height: 1.15;
         }
-        .block-container h2 {
-            font-size: 1.32rem;
-            margin-top: 0.65rem;
-            margin-bottom: 0.45rem;
-        }
-        .block-container h3 {
-            font-size: 1.06rem;
-            margin-top: 0.85rem;
-            margin-bottom: 0.4rem;
+        .sa-brand-sub {
+            font-size: 11.5px;
+            color: #4338CA;
+            font-weight: 500;
         }
 
-        /* --- Main Metric Cards --- */
+        /* Full-Row Highlighted Vertical Sidebar Navigation with Icons */
+        [data-testid="stSidebar"] div[data-testid="stRadio"] > div[role="radiogroup"] {
+            gap: 4px !important;
+            display: flex;
+            flex-direction: column;
+            width: 100% !important;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label {
+            width: 100% !important;
+            box-sizing: border-box !important;
+            padding: 8px 11px !important;
+            margin: 0 !important;
+            border-radius: 9px !important;
+            border: 1px solid transparent !important;
+            font-size: 13.5px !important;
+            color: #1E1B4B !important;
+            display: flex !important;
+            align-items: center !important;
+            gap: 9px !important;
+            transition: all 0.15s ease;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label > div:first-child {
+            display: none !important;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label::before {
+            content: "";
+            width: 15px;
+            height: 15px;
+            flex-shrink: 0;
+            background-color: #4F46E5;
+            -webkit-mask-repeat: no-repeat;
+            -webkit-mask-position: center;
+            -webkit-mask-size: contain;
+            mask-repeat: no-repeat;
+            mask-position: center;
+            mask-size: contain;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:nth-of-type(1)::before {
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Crect x='3' y='3' width='7' height='7' rx='1'/%3E%3Crect x='14' y='3' width='7' height='7' rx='1'/%3E%3Crect x='3' y='14' width='7' height='7' rx='1'/%3E%3Crect x='14' y='14' width='7' height='7' rx='1'/%3E%3C/svg%3E");
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:nth-of-type(2)::before {
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpolyline points='22 7 13.5 15.5 8.5 10.5 2 17'/%3E%3Cpolyline points='16 7 22 7 22 13'/%3E%3C/svg%3E");
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:nth-of-type(3)::before {
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cline x1='18' y1='20' x2='18' y2='10'/%3E%3Cline x1='12' y1='20' x2='12' y2='4'/%3E%3Cline x1='6' y1='20' x2='6' y2='14'/%3E%3C/svg%3E");
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:nth-of-type(4)::before {
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Z'/%3E%3Cline x1='10' y1='8' x2='18' y2='8'/%3E%3Cline x1='10' y1='13' x2='18' y2='13'/%3E%3C/svg%3E");
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:nth-of-type(5)::before {
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpolyline points='16 3 21 3 21 8'/%3E%3Cline x1='4' y1='20' x2='21' y2='3'/%3E%3Cpolyline points='21 16 21 21 16 21'/%3E%3Cline x1='15' y1='15' x2='21' y2='21'/%3E%3C/svg%3E");
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:nth-of-type(6)::before {
+            -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpolyline points='12 7 12 12 15.5 14'/%3E%3C/svg%3E");
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:hover:not(:has(input:checked)) {
+            background-color: #DCE1FA !important;
+            border-color: #C7D2FE !important;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:has(input:checked) {
+            background: linear-gradient(90deg, #4F46E5 0%, #6366F1 100%) !important;
+            border-color: #4F46E5 !important;
+            box-shadow: 0 3px 10px rgba(79, 70, 229, 0.24) !important;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:has(input:checked)::before {
+            background-color: #FFFFFF !important;
+        }
+        [data-testid="stSidebar"] div[data-testid="stRadio"] label:has(input:checked) p {
+            color: #FFFFFF !important;
+            font-weight: 600 !important;
+        }
+
+        .sa-selected-box {
+            background: #FFFFFF;
+            border: 1px solid #C7D2FE;
+            border-left: 4px solid #4F46E5;
+            border-radius: 9px;
+            padding: 8px 10px;
+            box-shadow: 0 2px 6px rgba(79, 70, 229, 0.06);
+        }
+        .sa-selected-name {
+            font-size: 13px;
+            font-weight: 600;
+            color: #1E1B4B;
+            line-height: 1.3;
+        }
+        .sa-selected-meta {
+            font-size: 12px;
+            color: #4338CA;
+            margin-top: 2px;
+        }
+
+        .sa-glossary-box {
+            background: #FFFFFF;
+            border: 1px solid #C7D2FE;
+            border-radius: 9px;
+            padding: 9px 11px;
+            font-size: 12.5px;
+            line-height: 1.45;
+            color: #1E1B4B;
+        }
+
+        /* --- Typography & Headings --- */
+        .block-container h1 { font-size: 26px !important; font-weight: 700; color: #1E1B4B; margin-bottom: 0.35rem; }
+        .block-container h2 { font-size: 20px !important; font-weight: 600; color: #1E1B4B; margin: 0.6rem 0 0.35rem 0; }
+        .block-container h3 { font-size: 17.5px !important; font-weight: 600; color: #1E1B4B; margin: 0.55rem 0 0.3rem 0; }
+        .block-container h4, .block-container h5 { font-size: 14.5px !important; font-weight: 600; color: #1E1B4B; }
+        .block-container p, .block-container li { font-size: 14px; color: #1E1B4B; line-height: 1.5; }
+        .stCaptionContainer, small { font-size: 12.5px !important; color: #475569 !important; }
+
+        /* --- Pastel & White Fintech Metric Cards --- */
         div[data-testid="stMetric"] {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
+            background: linear-gradient(180deg, #FFFFFF 0%, #F8FAFF 100%);
+            border: 1px solid #C7D2FE;
+            border-top: 3px solid #4F46E5;
             border-radius: 12px;
-            padding: 13px 15px;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+            padding: 12px 14px;
+            min-height: 88px;
+            box-shadow: 0 2px 8px rgba(79, 70, 229, 0.06);
+        }
+        div[data-testid="column"]:nth-of-type(2) div[data-testid="stMetric"] {
+            border-top-color: #0D9488;
+            background: linear-gradient(180deg, #FFFFFF 0%, #F0FDFA 100%);
+        }
+        div[data-testid="column"]:nth-of-type(3) div[data-testid="stMetric"] {
+            border-top-color: #2563EB;
+            background: linear-gradient(180deg, #FFFFFF 0%, #EFF6FF 100%);
+        }
+        div[data-testid="column"]:nth-of-type(4) div[data-testid="stMetric"] {
+            border-top-color: #818CF8;
+            background: linear-gradient(180deg, #FFFFFF 0%, #F5F3FF 100%);
+        }
+        div[data-testid="column"]:nth-of-type(5) div[data-testid="stMetric"] {
+            border-top-color: #0891B2;
+            background: linear-gradient(180deg, #FFFFFF 0%, #ECFEFF 100%);
         }
         div[data-testid="stMetricLabel"] {
-            font-size: 0.80rem !important;
+            font-size: 12px !important;
             font-weight: 600 !important;
-            color: #64748B !important;
+            color: #475569 !important;
         }
         div[data-testid="stMetricValue"] {
-            font-size: 1.32rem !important;
+            font-size: 22px !important;
             font-weight: 700 !important;
-            color: #0F172A !important;
+            color: #1E1B4B !important;
             font-variant-numeric: tabular-nums;
         }
 
-        /* --- Main Expanders & DataFrames --- */
+        div[data-testid="stDataFrame"],
         .block-container [data-testid="stExpander"] {
-            background-color: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-        }
-        div[data-testid="stDataFrame"] {
             background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
+            border: 1px solid #C7D2FE;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(79, 70, 229, 0.05);
             overflow: hidden;
         }
 
-        /* --- Main Primary/Secondary Buttons & Segmented Nav --- */
-        .block-container button[kind="secondary"] {
-            background-color: #FFFFFF;
-            border: 1px solid #CBD5E1;
-            color: #0F172A;
-            border-radius: 9px;
-            font-weight: 600;
-            transition: all 0.14s ease;
-        }
-        .block-container button[kind="secondary"]:hover {
-            border-color: #2563EB;
-            color: #1D4ED8;
-            background-color: #EFF6FF;
-        }
-        .block-container button[kind="primary"] {
-            background-color: #2563EB;
-            border: 1px solid #2563EB;
-            color: #FFFFFF;
-            border-radius: 9px;
-            font-weight: 600;
-        }
-
-        /* Radio-based clean section navigation bar in main area */
-        div[data-testid="stRadio"] > div[role="radiogroup"] {
-            gap: 0.4rem;
-            flex-wrap: wrap;
-            background: #FFFFFF;
-            padding: 6px;
-            border-radius: 12px;
-            border: 1px solid #E2E8F0;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-        }
-        div[data-testid="stRadio"] > div[role="radiogroup"] label {
-            background: transparent;
-            border-radius: 8px;
-            padding: 6px 12px !important;
-            margin: 0 !important;
-            border: 1px solid transparent;
-            transition: all 0.14s ease;
-        }
-        div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) {
-            background: #173B68 !important;
-            border-color: #173B68 !important;
+        /* --- Buttons --- */
+        button[kind="primary"] {
+            background: linear-gradient(135deg, #4F46E5 0%, #4338CA 100%) !important;
+            border: 1px solid #4F46E5 !important;
             color: #FFFFFF !important;
-        }
-        div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) p,
-        div[data-testid="stRadio"] > div[role="radiogroup"] label:has(input:checked) span {
-            color: #FFFFFF !important;
+            border-radius: 9px !important;
             font-weight: 600 !important;
+            font-size: 14px !important;
+            box-shadow: 0 3px 10px rgba(79, 70, 229, 0.25) !important;
         }
-        div[data-testid="stRadio"] > div[role="radiogroup"] label:hover:not(:has(input:checked)) {
-            background: #F1F5F9;
-            border-color: #CBD5E1;
+        button[kind="primary"]:hover:not(:disabled) {
+            background: linear-gradient(135deg, #4338CA 0%, #3730A3 100%) !important;
         }
-        /* Hide radio circle dot in horizontal nav pills */
-        div[data-testid="stRadio"] > div[role="radiogroup"] label > div:first-child {
-            display: none;
+        button[kind="primary"]:disabled {
+            background: #C7D2FE !important;
+            border-color: #C7D2FE !important;
+            color: #EEF2FF !important;
+            box-shadow: none !important;
         }
-
-        /* --- Reusable Branded Cards & Banners --- */
-        .sa-brand-box {
-            padding: 6px 2px 8px 2px;
-            border-bottom: 1px solid #233C5E;
-            margin-bottom: 4px;
+        button[kind="secondary"] {
+            background-color: #FFFFFF !important;
+            border: 1px solid #C7D2FE !important;
+            color: #1E1B4B !important;
+            border-radius: 9px !important;
+            font-weight: 600 !important;
+            font-size: 13.5px !important;
         }
-        .sa-brand-title {
-            font-size: 1.12rem;
-            font-weight: 700;
-            color: #FFFFFF;
-            letter-spacing: -0.01em;
-            line-height: 1.25;
-        }
-        .sa-brand-sub {
-            font-size: 0.76rem;
-            color: #94A3B8;
-            margin-top: 2px;
+        button[kind="secondary"]:hover:not(:disabled) {
+            border-color: #4F46E5 !important;
+            color: #4F46E5 !important;
+            background-color: #EEF2FF !important;
         }
 
-        .sa-selected-card {
-            background: #294567;
-            border: 1px solid #3B5E8C;
-            border-left: 3px solid #60A5FA;
-            border-radius: 9px;
-            padding: 9px 11px;
-            margin: 2px 0;
-        }
-        .sa-selected-card .label {
-            font-size: 0.69rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #93C5FD;
-            font-weight: 700;
-        }
-        .sa-selected-card .name {
-            font-size: 0.91rem;
-            font-weight: 700;
-            color: #FFFFFF;
-            margin-top: 2px;
-            line-height: 1.25;
-        }
-        .sa-selected-card .meta {
-            font-size: 0.78rem;
-            color: #CBD5E1;
-            margin-top: 2px;
-        }
-
+        /* --- Landing Gradient Banner & Pastel Index Cards --- */
         .sa-welcome-banner {
-            background: linear-gradient(135deg, #101E35 0%, #173B68 100%);
-            border: 1px solid #294567;
+            background: linear-gradient(135deg, #4338CA 0%, #4F46E5 55%, #0D9488 100%);
             border-radius: 14px;
-            padding: 20px 24px;
+            padding: 18px 24px;
             margin-bottom: 14px;
             color: #FFFFFF;
-            box-shadow: 0 6px 20px rgba(16, 30, 53, 0.14);
-        }
-        .sa-welcome-eyebrow {
-            display: inline-block;
-            background: rgba(96, 165, 250, 0.16);
-            border: 1px solid rgba(147, 197, 253, 0.35);
-            color: #BFDBFE;
-            font-size: 0.74rem;
-            font-weight: 600;
-            letter-spacing: 0.04em;
-            text-transform: uppercase;
-            padding: 3px 10px;
-            border-radius: 999px;
-            margin-bottom: 8px;
+            box-shadow: 0 6px 18px rgba(79, 70, 229, 0.18);
         }
         .sa-welcome-title {
-            font-size: 1.58rem;
+            font-size: 25px;
             font-weight: 700;
             color: #FFFFFF;
-            line-height: 1.22;
             letter-spacing: -0.02em;
-            margin: 0;
+            line-height: 1.2;
         }
         .sa-welcome-desc {
-            font-size: 0.94rem;
-            color: #CBD5E1;
-            margin-top: 6px;
-            line-height: 1.48;
-            max-width: 820px;
+            font-size: 14px;
+            color: #E0E7FF;
+            margin-top: 5px;
+            line-height: 1.45;
         }
 
-        .sa-feature-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
+        .sa-idx-card {
             border-radius: 12px;
-            padding: 14px 16px;
-            min-height: 112px;
-            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
-            margin-bottom: 6px;
+            padding: 13px 15px;
+            margin-bottom: 8px;
+            box-shadow: 0 2px 8px rgba(79, 70, 229, 0.06);
         }
-        .sa-feature-title {
-            font-size: 0.95rem;
-            font-weight: 700;
-            color: #0F172A;
-            margin-bottom: 4px;
+        .sa-idx-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
         }
-        .sa-feature-desc {
-            font-size: 0.83rem;
-            color: #475569;
-            line-height: 1.42;
+        .sa-idx-name {
+            font-size: 13px;
+            font-weight: 600;
+            color: #1E1B4B;
         }
-
-        .sa-step-card {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-            padding: 11px 13px;
-            height: 100%;
-        }
-        .sa-step-num {
-            display: inline-block;
-            background: #EFF6FF;
-            color: #1D4ED8;
-            border: 1px solid #BFDBFE;
+        .sa-idx-sym {
+            font-size: 11px;
+            font-weight: 600;
+            color: #4338CA;
+            background: rgba(255, 255, 255, 0.78);
+            padding: 1px 7px;
             border-radius: 999px;
-            font-size: 0.72rem;
-            font-weight: 700;
-            padding: 1px 8px;
-            margin-bottom: 5px;
+            border: 1px solid rgba(129, 140, 248, 0.35);
         }
-        .sa-step-title {
-            font-size: 0.88rem;
+        .sa-idx-val {
+            font-size: 22px;
             font-weight: 700;
-            color: #0F172A;
+            color: #1E1B4B;
+            font-variant-numeric: tabular-nums;
+            margin-top: 6px;
+            line-height: 1.2;
         }
-        .sa-step-desc {
-            font-size: 0.80rem;
-            color: #64748B;
-            margin-top: 2px;
-            line-height: 1.38;
+        .sa-idx-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 6px;
+            font-size: 12px;
         }
 
+        .sa-section-hdr {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 14px;
+            border-radius: 11px;
+            border: 1px solid #C7D2FE;
+            margin-bottom: 12px;
+        }
+        .sa-section-title {
+            font-size: 18px;
+            font-weight: 700;
+            color: #1E1B4B;
+            line-height: 1.25;
+        }
+        .sa-section-sub {
+            font-size: 12.5px;
+            color: #475569;
+            margin-top: 1px;
+        }
+
+        /* --- Company Header --- */
         .sa-company-header {
             background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-top: 4px solid #173B68;
-            border-radius: 14px;
-            padding: 16px 20px;
+            border: 1px solid #C7D2FE;
+            border-top: 4px solid #4F46E5;
+            border-radius: 12px;
+            padding: 15px 20px;
             margin-bottom: 12px;
-            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+            box-shadow: 0 2px 10px rgba(79, 70, 229, 0.07);
         }
         .sa-header-top {
             display: flex;
             flex-wrap: wrap;
             justify-content: space-between;
-            align-items: center;
-            gap: 14px;
+            align-items: flex-start;
+            gap: 12px;
         }
         .sa-company-name {
-            font-size: 1.42rem;
+            font-size: 23px;
             font-weight: 700;
-            color: #0F172A;
+            color: #1E1B4B;
             letter-spacing: -0.02em;
             line-height: 1.22;
         }
-        .sa-company-sub {
-            font-size: 0.85rem;
-            color: #64748B;
+        .sa-company-meta {
+            font-size: 13px;
+            color: #475569;
             margin-top: 5px;
             display: flex;
             flex-wrap: wrap;
             gap: 6px;
             align-items: center;
         }
-        .sa-price-block {
-            text-align: right;
-        }
+        .sa-price-block { text-align: right; }
         .sa-price-main {
-            font-size: 1.56rem;
+            font-size: 26px;
             font-weight: 700;
-            color: #0F172A;
+            color: #1E1B4B;
             font-variant-numeric: tabular-nums;
             line-height: 1.15;
         }
-        .sa-price-sub {
-            font-size: 0.84rem;
+        .sa-price-change {
+            font-size: 13.5px;
             font-weight: 600;
             margin-top: 3px;
         }
-        .sa-header-meta {
+        .sa-timestamps {
             margin-top: 10px;
-            padding-top: 8px;
-            border-top: 1px solid #F1F5F9;
-            font-size: 0.78rem;
-            color: #64748B;
+            padding: 7px 10px;
+            border-radius: 8px;
+            background: #EEF2FF;
+            font-size: 12px;
+            color: #3730A3;
             display: flex;
             flex-wrap: wrap;
-            gap: 14px;
-            align-items: center;
-        }
-
-        .sa-section-banner {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 12px;
-            padding: 12px 16px;
-            margin-top: 6px;
-            margin-bottom: 12px;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-        }
-        .sa-section-title {
-            font-size: 1.18rem;
-            font-weight: 700;
-            color: #0F172A;
-            line-height: 1.25;
-        }
-        .sa-section-desc {
-            font-size: 0.85rem;
-            color: #64748B;
-            margin-top: 2px;
-        }
-
-        .sa-callout {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-            padding: 11px 14px;
-            margin: 6px 0 10px 0;
-        }
-        .sa-callout-title {
-            font-size: 0.84rem;
-            font-weight: 700;
-            color: #0F172A;
-            margin-bottom: 3px;
-        }
-        .sa-callout-body {
-            font-size: 0.85rem;
-            color: #334155;
-            line-height: 1.46;
+            gap: 16px;
         }
 
         .sa-badge {
             display: inline-block;
-            padding: 2px 9px;
-            border-radius: 999px;
-            font-size: 0.76rem;
+            padding: 2px 8px;
+            border-radius: 7px;
+            font-size: 12px;
             font-weight: 600;
-            line-height: 1.5;
+            line-height: 1.45;
             white-space: nowrap;
         }
-        .sa-badge-positive { background: #DCFCE7; color: #166534; border: 1px solid #BBF7D0; }
-        .sa-badge-negative { background: #FEE2E2; color: #991B1B; border: 1px solid #FECACA; }
-        .sa-badge-warning  { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
-        .sa-badge-info     { background: #DBEAFE; color: #1E40AF; border: 1px solid #BFDBFE; }
-        .sa-badge-neutral  { background: #F1F5F9; color: #334155; border: 1px solid #E2E8F0; }
+        .sa-badge-positive { background: #ECFDF5; color: #059669; border: 1px solid #A7F3D0; }
+        .sa-badge-negative { background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; }
+        .sa-badge-warning  { background: #FFFBEB; color: #D97706; border: 1px solid #FDE68A; }
+        .sa-badge-info     { background: #EEF2FF; color: #4F46E5; border: 1px solid #C7D2FE; }
+        .sa-badge-teal     { background: #F0FDFA; color: #0D9488; border: 1px solid #99F6E4; }
+        .sa-badge-neutral  { background: #F8FAFC; color: #475569; border: 1px solid #CBD5E1; }
 
         .sa-obs-item {
             background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-            padding: 10px 13px;
-            margin-bottom: 8px;
-            font-size: 0.87rem;
-            line-height: 1.44;
-            color: #0F172A;
+            border: 1px solid #C7D2FE;
+            border-radius: 9px;
+            padding: 9px 12px;
+            margin-bottom: 7px;
+            font-size: 13.5px;
+            line-height: 1.45;
+            color: #1E1B4B;
         }
-        .sa-obs-pos { border-left: 4px solid #16A34A; background: #F0FDF4; }
-        .sa-obs-warn { border-left: 4px solid #D97706; background: #FFFBEB; }
+        .sa-obs-pos { border-left: 4px solid #059669; background: #F0FDF9; }
+        .sa-obs-warn { border-left: 4px solid #D97706; background: #FFFDF5; }
 
         .sa-rsi-wrap {
-            background: #FFFFFF;
-            border: 1px solid #E2E8F0;
-            border-radius: 10px;
-            padding: 10px 14px;
-            margin: 6px 0 10px 0;
+            background: #EEF2FF;
+            border: 1px solid #C7D2FE;
+            border-radius: 9px;
+            padding: 8px 10px;
+            margin: 6px 0 8px 0;
         }
         .sa-rsi-labels {
             display: flex;
             justify-content: space-between;
-            font-size: 0.75rem;
-            color: #64748B;
+            font-size: 11.5px;
+            color: #3730A3;
             font-weight: 600;
-            margin-bottom: 6px;
+            margin-bottom: 5px;
         }
         .sa-rsi-track {
             position: relative;
-            height: 10px;
+            height: 8px;
             border-radius: 999px;
-            background: linear-gradient(90deg, #16A34A 0%, #16A34A 30%, #94A3B8 30%, #94A3B8 70%, #DC2626 70%, #DC2626 100%);
+            background: linear-gradient(90deg, #059669 0%, #059669 30%, #94A3B8 30%, #94A3B8 70%, #DC2626 70%, #DC2626 100%);
         }
         .sa-rsi-marker {
             position: absolute;
             top: -4px;
-            width: 16px;
-            height: 16px;
+            width: 14px;
+            height: 14px;
             border-radius: 50%;
-            background: #0F172A;
+            background: #1E1B4B;
             border: 2px solid #FFFFFF;
-            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
             transform: translateX(-50%);
         }
 
         @media (max-width: 768px) {
-            .block-container {
-                padding-left: 1rem !important;
-                padding-right: 1rem !important;
-            }
-            .sa-price-block {
-                text-align: left;
-            }
+            .block-container { padding-left: 1rem !important; padding-right: 1rem !important; }
+            .sa-price-block { text-align: left; }
         }
         </style>
         """,
@@ -619,7 +609,7 @@ def inject_global_styles() -> None:
 
 
 def badge_html(text: str, tone: str = "neutral") -> str:
-    """Returns a compact inline HTML pill badge with safe escaping."""
+    """Returns a compact inline badge span with safe HTML escaping."""
     safe_text = html.escape(str(text))
     tone_cls = {
         "positive": "sa-badge-positive",
@@ -627,21 +617,19 @@ def badge_html(text: str, tone: str = "neutral") -> str:
         "warning": "sa-badge-warning",
         "info": "sa-badge-info",
         "primary": "sa-badge-info",
+        "teal": "sa-badge-teal",
     }.get(tone, "sa-badge-neutral")
     return f'<span class="sa-badge {tone_cls}">{safe_text}</span>'
 
 
-def render_welcome_banner() -> None:
-    """Renders the compact branded startup hero banner with zero clutter."""
+def render_market_welcome_banner() -> None:
+    """Renders the compact indigo-teal gradient banner at the top of the landing market dashboard."""
     st.markdown(
         """
         <div class="sa-welcome-banner">
-            <div class="sa-welcome-eyebrow">Beginner-Friendly Equity Research Platform</div>
-            <div class="sa-welcome-title">Understand companies. Invest with understanding.</div>
+            <div class="sa-welcome-title">Explore. Analyze. Compare.</div>
             <div class="sa-welcome-desc">
-                Search any listed company across global exchanges (NSE, BSE, NASDAQ, NYSE and more) to explore
-                live prices, multi-year growth, financial statements, news credibility, side-by-side comparisons,
-                and simple strategy backtests in plain English.
+                Track major market benchmarks, research global equities, verify financial news, and test historical strategies in one workspace.
             </div>
         </div>
         """,
@@ -649,63 +637,62 @@ def render_welcome_banner() -> None:
     )
 
 
-def render_feature_card(icon: str, title: str, description: str, accent_color: str) -> None:
-    """Renders an individual capability card with a crisp colored top accent."""
-    st.markdown(
-        f"""
-        <div class="sa-feature-card" style="border-top: 3px solid {accent_color};">
-            <div class="sa-feature-title">{html.escape(icon)} {html.escape(title)}</div>
-            <div class="sa-feature-desc">{html.escape(description)}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_getting_started_guide() -> None:
-    """Renders a compact 4-step Getting Started strip for first-time users."""
-    steps = [
-        ("1", "Search Company", "Enter a company name or ticker (e.g., Apple, Tata Steel, AAPL) in the left sidebar."),
-        ("2", "Pick Exact Exchange", "Choose the exact listing (such as NSE, BSE, NASDAQ) so market data is unambiguous."),
-        ("3", "Run Analysis", "Click Run Analysis at the bottom of the sidebar to load live price, financial, and news data."),
-        ("4", "Explore Sections", "Read plain-English explanations across charts, financial health, news, comparisons, and backtests."),
+def render_index_card(entry: dict, idx: int) -> None:
+    """Renders a pastel-colored index snapshot card using real yfinance figures."""
+    themes = [
+        ("linear-gradient(135deg, #EEF2FF 0%, #E0E7FF 100%)", "#A5B4FC"),
+        ("linear-gradient(135deg, #F0FDFA 0%, #CCFBF1 100%)", "#5EEAD4"),
+        ("linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%)", "#93C5FD"),
+        ("linear-gradient(135deg, #F5F3FF 0%, #EDE9FE 100%)", "#C4B5FD"),
     ]
-    cols = st.columns(4)
-    for col, (num, title, desc) in zip(cols, steps):
-        with col:
-            st.markdown(
-                f"""
-                <div class="sa-step-card">
-                    <span class="sa-step-num">Step {num}</span>
-                    <div class="sa-step-title">{html.escape(title)}</div>
-                    <div class="sa-step-desc">{html.escape(desc)}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+    bg_grad, border_col = themes[idx % len(themes)]
 
+    if entry.get("available") and entry.get("price") is not None:
+        val_txt = f"{entry['price']:,.2f}"
+        chg_pct = entry.get("change_pct")
+        chg_abs = entry.get("change")
+        if chg_pct is not None and chg_abs is not None:
+            color = COLOR_POSITIVE if chg_pct >= 0 else COLOR_NEGATIVE
+            sign = "+" if chg_pct >= 0 else ""
+            arrow = "▲" if chg_pct > 0 else ("▼" if chg_pct < 0 else "■")
+            delta_html = f'<span style="color:{color}; font-weight:600;">{arrow} {sign}{chg_abs:,.2f} ({sign}{chg_pct:.2f}%)</span>'
+        else:
+            delta_html = '<span style="color:#64748B;">Change unavailable</span>'
+        date_html = f'<span style="color:#475569;">{html.escape(entry.get("as_of") or "")}</span>'
+    else:
+        val_txt = "Unavailable"
+        delta_html = '<span style="color:#64748B;">Data unavailable</span>'
+        date_html = ""
 
-def render_section_header(icon: str, title: str, subtitle: str, section_name: str | None = None) -> None:
-    """Renders a compact section header bar styled with the section's subtle accent color."""
-    accent = SECTION_ACCENTS.get(section_name or title, COLOR_PRIMARY)
     st.markdown(
         f"""
-        <div class="sa-section-banner" style="border-left: 4px solid {accent};">
-            <div class="sa-section-title">{html.escape(icon)} {html.escape(title)}</div>
-            <div class="sa-section-desc">{html.escape(subtitle)}</div>
+        <div class="sa-idx-card" style="background:{bg_grad}; border:1px solid {border_col};">
+            <div class="sa-idx-top">
+                <span class="sa-idx-name">{html.escape(entry['name'])}</span>
+                <span class="sa-idx-sym">{html.escape(entry['symbol'])}</span>
+            </div>
+            <div class="sa-idx-val">{html.escape(val_txt)}</div>
+            <div class="sa-idx-meta">
+                {delta_html}
+                {date_html}
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
-def render_callout(title: str, body: str, accent_color: str = COLOR_PRIMARY) -> None:
-    """Renders a clean left-accented explanation box ('What does this mean?' / interpretation)."""
+def render_section_header(title: str, subtitle: str) -> None:
+    """Renders a compact, pastel-accented section header with a matching monochrome icon."""
+    accent, bg_tint, icon_key = _SECTION_STYLES.get(title, (COLOR_PRIMARY, "#EEF2FF", "grid"))
     st.markdown(
         f"""
-        <div class="sa-callout" style="border-left: 4px solid {accent_color};">
-            <div class="sa-callout-title">{html.escape(title)}</div>
-            <div class="sa-callout-body">{html.escape(body)}</div>
+        <div class="sa-section-hdr" style="background: linear-gradient(90deg, {bg_tint} 0%, #FFFFFF 100%); border-left: 4px solid {accent};">
+            <div style="display:flex; align-items:center;">{_svg_icon(icon_key, color=accent, size=20)}</div>
+            <div>
+                <div class="sa-section-title">{html.escape(title)}</div>
+                <div class="sa-section-sub">{html.escape(subtitle)}</div>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -717,20 +704,17 @@ def render_app_header(
     symbol: str,
     exchange: str,
     sector: str,
-    industry: str,
     price_text: str,
     change_pct: float | None,
     market_state_label: str,
+    quote_timestamp: str,
     fetched_at: str,
-    date_window_label: str,
 ) -> None:
-    """Renders a clean institutional company header bar above main analysis sections."""
-    sector_label = " / ".join([p for p in (sector, industry) if p and p != "Data unavailable"])
-    if not sector_label:
-        sector_label = "Sector unavailable"
+    """Renders the compact top header displaying company identity, latest price, and separated timestamps."""
+    sector_clean = sector if sector and sector != "Data unavailable" else "Sector unavailable"
 
     if change_pct is None:
-        change_html = '<span style="color:#64748B;">Latest session change unavailable</span>'
+        change_html = '<span style="color:#64748B;">Session change unavailable</span>'
     elif change_pct > 0:
         change_html = f'<span style="color:{COLOR_POSITIVE};">▲ +{change_pct:.2f}% vs previous close</span>'
     elif change_pct < 0:
@@ -738,7 +722,11 @@ def render_app_header(
     else:
         change_html = f'<span style="color:{COLOR_MUTED};">0.00% unchanged</span>'
 
-    state_tone = "positive" if "Open" in market_state_label else ("warning" if "Pre" in market_state_label or "After" in market_state_label else "neutral")
+    state_tone = (
+        "positive"
+        if "Open" in market_state_label
+        else ("warning" if "Pre" in market_state_label or "After" in market_state_label else "neutral")
+    )
 
     st.markdown(
         f"""
@@ -746,21 +734,21 @@ def render_app_header(
             <div class="sa-header-top">
                 <div>
                     <div class="sa-company-name">{html.escape(company_name)}</div>
-                    <div class="sa-company-sub">
+                    <div class="sa-company-meta">
                         {badge_html(symbol, "info")}
-                        {badge_html(exchange, "neutral")}
+                        {badge_html(exchange, "teal")}
                         {badge_html(market_state_label, state_tone)}
-                        <span>{html.escape(sector_label)}</span>
+                        <span>{html.escape(sector_clean)}</span>
                     </div>
                 </div>
                 <div class="sa-price-block">
                     <div class="sa-price-main">{html.escape(price_text)}</div>
-                    <div class="sa-price-sub">{change_html}</div>
+                    <div class="sa-price-change">{change_html}</div>
                 </div>
             </div>
-            <div class="sa-header-meta">
-                <span><strong>Selected Window:</strong> {html.escape(date_window_label)}</span>
-                <span><strong>Updated:</strong> {html.escape(fetched_at)}</span>
+            <div class="sa-timestamps">
+                <span><strong>Quote time:</strong> {html.escape(quote_timestamp or "Unavailable (delayed or historical)")}</span>
+                <span><strong>Last refreshed:</strong> {html.escape(fetched_at)}</span>
             </div>
         </div>
         """,
@@ -769,23 +757,18 @@ def render_app_header(
 
 
 def render_rsi_scale_bar(rsi_value: float | None) -> None:
-    """Renders an intuitive 0-100 RSI visual gauge highlighting oversold/neutral/overbought zones."""
+    """Renders a slim 0-100 RSI gauge bar."""
     if rsi_value is None:
         return
     clamped = max(0.0, min(100.0, float(rsi_value)))
-    if clamped >= 70:
-        zone = "Overbought Zone (≥70)"
-    elif clamped <= 30:
-        zone = "Oversold Zone (≤30)"
-    else:
-        zone = "Neutral Range (30–70)"
+    zone = "Overbought" if clamped >= 70 else ("Oversold" if clamped <= 30 else "Neutral")
     st.markdown(
         f"""
         <div class="sa-rsi-wrap">
             <div class="sa-rsi-labels">
-                <span>0 · Oversold (≤30)</span>
-                <span>Current RSI: {clamped:.1f} · {zone}</span>
-                <span>Overbought (≥70) · 100</span>
+                <span>0 (Oversold)</span>
+                <span>RSI {clamped:.1f} · {zone}</span>
+                <span>(Overbought) 100</span>
             </div>
             <div class="sa-rsi-track">
                 <div class="sa-rsi-marker" style="left: {clamped:.1f}%;"></div>
@@ -796,51 +779,45 @@ def render_rsi_scale_bar(rsi_value: float | None) -> None:
     )
 
 
-def render_glossary_expander() -> None:
-    """Renders a compact expandable financial glossary for beginners."""
-    terms = [
-        ("Market Cap", "Total stock-market value of all company shares combined (Share Price × Total Shares)."),
-        ("Trading Volume", "How many shares changed hands during the period—shows how actively the stock is traded."),
-        ("Revenue", "Total money earned from selling products or services before subtracting expenses."),
-        ("Net Profit", "Money left over after paying operating costs, interest, and taxes (the bottom line)."),
-        ("Debt (Total Debt)", "Total borrowed money the company owes to lenders and bondholders."),
-        ("Profit Margin", "Percentage of revenue kept as profit (Net Profit ÷ Revenue × 100)."),
-        ("SMA (Simple Moving Average)", "Average closing price over N days (e.g., 20-day or 50-day) to smooth daily noise."),
-        ("RSI (Relative Strength Index)", "0–100 momentum gauge; above 70 often signals rapid recent gains, below 30 rapid drops."),
-        ("MACD", "Momentum indicator tracking whether short-term price trend is pulling ahead of or behind the longer-term trend."),
-        ("Historical Return", "Percentage gain or loss from the start price to the end price over a chosen timeframe."),
-        ("Max Drawdown", "Worst peak-to-bottom percentage drop during a timeframe—shows historical downside pain."),
-        ("Backtesting", "Simulating a simple rule (like SMA crossover) on past prices to see how it would have behaved—not a future guarantee."),
-    ]
-    with st.expander("📘 Financial Terms Explained (Beginner Glossary)", expanded=False):
-        cols = st.columns(2)
-        for idx, (term, definition) in enumerate(terms):
-            with cols[idx % 2]:
-                st.markdown(f"**{term}:** {definition}")
+def render_glossary_control() -> None:
+    """Renders a compact Financial Glossary dropdown directly in the sidebar."""
+    options = ["Choose a term..."] + list(GLOSSARY_TERMS.keys())
+    chosen = st.sidebar.selectbox(
+        "Financial Glossary",
+        options=options,
+        key="glossary_term_select",
+        help="Pick any financial term to read its plain-English meaning.",
+    )
+    if chosen in GLOSSARY_TERMS:
+        st.sidebar.markdown(
+            f'<div class="sa-glossary-box"><strong>{html.escape(chosen)}:</strong> '
+            f'{html.escape(GLOSSARY_TERMS[chosen])}</div>',
+            unsafe_allow_html=True,
+        )
 
 
-def style_plotly_figure(fig, title: str | None = None, height: int = 440):
-    """Applies consistent light-surface typography, clean gridlines, and hover tooltips to Plotly figures."""
+def style_plotly_figure(fig, title: str | None = None, height: int = 410):
+    """Applies unified white chart canvas with soft indigo gridlines, readable labels, and compact legends."""
     layout_kwargs = {
         "template": "plotly_white",
         "paper_bgcolor": "#FFFFFF",
         "plot_bgcolor": "#FFFFFF",
-        "font": {"family": "Inter, sans-serif", "color": "#0F172A", "size": 12},
+        "font": {"family": "Inter, sans-serif", "color": "#1E1B4B", "size": 12},
         "hovermode": "x unified",
         "height": height,
-        "margin": {"l": 44, "r": 24, "t": 50 if title else 28, "b": 40},
+        "margin": {"l": 44, "r": 24, "t": 44 if title else 24, "b": 36},
         "legend": {
             "orientation": "h",
             "yanchor": "bottom",
             "y": 1.02,
             "xanchor": "left",
             "x": 0,
-            "bgcolor": "rgba(255,255,255,0.85)",
+            "bgcolor": "rgba(255,255,255,0.88)",
         },
-        "xaxis": {"gridcolor": "#F1F5F9", "linecolor": "#E2E8F0", "zeroline": False},
-        "yaxis": {"gridcolor": "#F1F5F9", "linecolor": "#E2E8F0", "zeroline": False},
+        "xaxis": {"gridcolor": "#EEF2FF", "linecolor": "#C7D2FE", "zeroline": False},
+        "yaxis": {"gridcolor": "#EEF2FF", "linecolor": "#C7D2FE", "zeroline": False},
     }
     if title:
-        layout_kwargs["title"] = {"text": title, "font": {"size": 15, "color": "#0F172A"}, "x": 0.01}
+        layout_kwargs["title"] = {"text": title, "font": {"size": 15, "color": "#1E1B4B"}, "x": 0.01}
     fig.update_layout(**layout_kwargs)
     return fig
