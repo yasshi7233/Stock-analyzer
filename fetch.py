@@ -449,19 +449,26 @@ def fetch_company_overview(ticker: str) -> dict:
     return overview
 
 
-def fetch_full_history(ticker: str) -> tuple[pd.DataFrame, dict]:
-    """Fetches maximum available daily OHLCV history using dividend- and split-adjusted prices.
+def fetch_full_history(ticker: str, auto_adjust: bool = True) -> tuple[pd.DataFrame, dict]:
+    """Fetches maximum available daily OHLCV history.
 
-    Adjusting historical prices (auto_adjust=True) prevents artificial drops on split or
-    ex-dividend dates when computing multi-year returns.
+    - auto_adjust=True (default): split- and dividend-adjusted (Total Return basis).
+    - auto_adjust=False: split-adjusted only, excluding dividends (Price Return basis),
+      used when comparing against price-only market indices for apples-to-apples returns.
     """
     clean_ticker = clean_ticker_input(ticker)
+    adjustment_label = (
+        "Dividend and split adjusted (auto_adjust=True, Total Return)"
+        if auto_adjust
+        else "Split adjusted only, excluding dividends (auto_adjust=False, Price Return)"
+    )
     metadata = {
         "currency": None,
         "shortName": clean_ticker,
         "symbol": clean_ticker,
         "exchange": None,
-        "price_adjustment": "Dividend and split adjusted (auto_adjust=True)",
+        "price_adjustment": adjustment_label,
+        "auto_adjust": auto_adjust,
     }
     if not clean_ticker:
         return pd.DataFrame(), metadata
@@ -469,7 +476,7 @@ def fetch_full_history(ticker: str) -> tuple[pd.DataFrame, dict]:
     stock = yf.Ticker(clean_ticker)
     missing_from_history = False
     try:
-        df = stock.history(period="max", auto_adjust=True)
+        df = stock.history(period="max", auto_adjust=auto_adjust)
     except Exception as exc:
         if _is_missing_ticker_exception(exc):
             df = pd.DataFrame()
@@ -479,7 +486,7 @@ def fetch_full_history(ticker: str) -> tuple[pd.DataFrame, dict]:
 
     if (df is None or df.empty) and not missing_from_history:
         try:
-            df = yf.download(clean_ticker, period="max", progress=False, auto_adjust=True)
+            df = yf.download(clean_ticker, period="max", progress=False, auto_adjust=auto_adjust)
         except Exception as exc:
             if _is_missing_ticker_exception(exc):
                 df = pd.DataFrame()
@@ -526,14 +533,16 @@ def fetch_intraday_session(ticker: str) -> pd.DataFrame:
 
 
 def fetch_financial_statements(ticker: str) -> dict:
-    """Fetches annual and quarterly income statements and balance sheets from Yahoo Finance."""
+    """Fetches annual and quarterly income statements, balance sheets, and cash flow statements from Yahoo Finance."""
     clean_ticker = clean_ticker_input(ticker)
     result = {
         "currency": None,
         "annual_income": pd.DataFrame(),
         "annual_balance": pd.DataFrame(),
+        "annual_cashflow": pd.DataFrame(),
         "quarterly_income": pd.DataFrame(),
         "quarterly_balance": pd.DataFrame(),
+        "quarterly_cashflow": pd.DataFrame(),
     }
     if not clean_ticker:
         return result
@@ -562,8 +571,10 @@ def fetch_financial_statements(ticker: str) -> dict:
     for attr, key in [
         ("income_stmt", "annual_income"),
         ("balance_sheet", "annual_balance"),
+        ("cashflow", "annual_cashflow"),
         ("quarterly_income_stmt", "quarterly_income"),
         ("quarterly_balance_sheet", "quarterly_balance"),
+        ("quarterly_cashflow", "quarterly_cashflow"),
     ]:
         try:
             stmt = getattr(stock, attr, None)

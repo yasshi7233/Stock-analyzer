@@ -154,3 +154,32 @@ def check_analysis_readiness(df: Any) -> Dict[str, Any]:
         "macd": total_rows >= 26,
         "backtest": total_rows >= 51,
     }
+
+
+def validate_peer_symbols(
+    symbols: Any, min_count: int = 2, max_count: int = 5
+) -> Tuple[bool, list[str], str]:
+    """Validates a list of stock symbols for peer benchmarking (2 to 5 unique valid tickers)."""
+    if not isinstance(symbols, (list, tuple)):
+        return False, [], "Peer symbols must be provided as a list."
+
+    cleaned_unique: list[str] = []
+    seen: set[str] = set()
+    for raw in symbols:
+        sym = clean_ticker_input(raw)
+        if not sym:
+            continue
+        ok, err = validate_ticker_format(sym)
+        if not ok:
+            return False, [], f"Invalid ticker '{sym}': {err}"
+        if sym in seen:
+            return False, [], f"Duplicate listing '{sym}' selected. Choose distinct companies for peer comparison."
+        seen.add(sym)
+        cleaned_unique.append(sym)
+
+    if len(cleaned_unique) < min_count:
+        return False, cleaned_unique, f"Select at least {min_count} different companies to compare."
+    if len(cleaned_unique) > max_count:
+        return False, cleaned_unique, f"You can compare up to {max_count} companies at a time."
+
+    return True, cleaned_unique, ""

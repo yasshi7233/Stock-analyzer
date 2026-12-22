@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stock Analyzer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="sa-shell">
+    <!-- Mobile Top Header -->
+    <header class="sa-mobile-header">
+      <button id="mobile-menu-btn" class="sa-icon-btn" type="button" aria-label="Toggle sidebar">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="3" y1="6" x2="21" y2="6"></line>
+          <line x1="3" y1="12" x2="21" y2="12"></line>
+          <line x1="3" y1="18" x2="21" y2="18"></line>
+        </svg>
+      </button>
+      <span class="sa-mobile-title">Stock Analyzer</span>
+    </header>
+
+    <div id="sidebar-backdrop" class="sa-backdrop hidden"></div>
+
+    <!-- Cohesive Lavender-Indigo Sidebar (#E7EAFB) -->
+    <aside id="sidebar" class="sa-sidebar">
+      <div class="sa-brand">
+        <span class="sa-brand-badge">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
+            <polyline points="16 7 22 7 22 13"></polyline>
+          </svg>
+        </span>
+        <div>
+          <div class="sa-brand-name">Stock Analyzer</div>
+          <div class="sa-brand-sub">Market &amp; Equity Research</div>
+        </div>
+      </div>
+
+      <div id="main-search-mount" class="sa-search-mount"></div>
+      <div id="sidebar-selected-company"></div>
+
+      <button id="run-analysis-btn" class="sa-btn sa-btn-primary sa-btn-block" type="button" disabled>
+        Run Analysis
+      </button>
+
+      <hr class="sa-divider" />
+
+      <nav id="sidebar-nav" class="sa-nav" aria-label="Primary navigation"></nav>
+
+      <hr class="sa-divider" />
+
+      <div class="sa-sidebar-glossary">
+        <label class="sa-label" for="sidebar-glossary-select" title="Pick any financial term to read its plain-English meaning.">
+          Financial Glossary
+        </label>
+        <select id="sidebar-glossary-select" class="sa-select"></select>
+        <div id="sidebar-glossary-def" class="sa-glossary-box hidden"></div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="sa-main">
+      <div id="main-content" class="sa-block-container"></div>
+    </main>
+  </div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

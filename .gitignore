@@ -1,11 +1,17 @@
 .venv/
+.venv-vercel/
 venv/
+.vercel/
+.env
+.env.*
 *.csv
 __pycache__/
 *.pyc
+*.pyo
 .pytest_cache/
 .coverage
 .coverage.*
 htmlcov/
 .vscode/
 .DS_Store
+.vercel

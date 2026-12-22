@@ -497,6 +497,7 @@ def analyze_financial_statements(
     balance_df: pd.DataFrame,
     currency: str | None = None,
     is_quarterly: bool = False,
+    cashflow_df: pd.DataFrame | None = None,
 ) -> dict:
     """Parses financial statements chronologically and generates beginner-friendly commentary."""
     if income_df is None or income_df.empty:
@@ -509,6 +510,9 @@ def analyze_financial_statements(
         sorted_cols = list(income_df.columns)
 
     rev_series = _find_statement_row(income_df, ["Total Revenue", "Operating Revenue", "Revenue"])
+    op_series = _find_statement_row(
+        income_df, ["Operating Income", "Total Operating Income As Reported", "EBIT"]
+    )
     net_series = _find_statement_row(
         income_df,
         ["Net Income", "Net Income Common Stockholders", "Net Income Including Noncontrolling Interests"],
@@ -527,6 +531,31 @@ def analyze_financial_statements(
 
     assets_series = _find_statement_row(balance_df, ["Total Assets"])
 
+    # Cash flow statement lookups (never substitute 0 for missing values)
+    fcf_series = _find_statement_row(cashflow_df, ["Free Cash Flow"])
+    ocf_series = _find_statement_row(
+        cashflow_df, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"]
+    )
+    capex_series = _find_statement_row(cashflow_df, ["Capital Expenditure"])
+
+    def _lookup_by_period(series: pd.Series | None, target_col) -> float | None:
+        if series is None:
+            return None
+        if target_col in series.index and pd.notna(series[target_col]):
+            return float(series[target_col])
+        # Fall back to matching YYYY-MM-DD in case timestamps differ slightly between statements
+        try:
+            target_str = pd.Timestamp(target_col).strftime("%Y-%m-%d")
+        except Exception:
+            return None
+        for idx_val in series.index:
+            try:
+                if pd.Timestamp(idx_val).strftime("%Y-%m-%d") == target_str and pd.notna(series[idx_val]):
+                    return float(series[idx_val])
+            except Exception:
+                continue
+        return None
+
     records = []
     prev_rev = None
     prev_net = None
@@ -537,18 +566,27 @@ def analyze_financial_statements(
         except Exception:
             period_label = str(col)
 
-        rev = float(rev_series[col]) if rev_series is not None and col in rev_series.index and pd.notna(rev_series[col]) else None
-        net = float(net_series[col]) if net_series is not None and col in net_series.index and pd.notna(net_series[col]) else None
+        rev = _lookup_by_period(rev_series, col)
+        op_inc = _lookup_by_period(op_series, col)
+        net = _lookup_by_period(net_series, col)
 
-        debt = None
-        assets = None
-        if balance_df is not None and not balance_df.empty:
-            if debt_series is not None and col in debt_series.index and pd.notna(debt_series[col]):
-                debt = float(debt_series[col])
-            if assets_series is not None and col in assets_series.index and pd.notna(assets_series[col]):
-                assets = float(assets_series[col])
+        debt = _lookup_by_period(debt_series, col) if (balance_df is not None and not balance_df.empty) else None
+        assets = _lookup_by_period(assets_series, col) if (balance_df is not None and not balance_df.empty) else None
+
+        fcf = _lookup_by_period(fcf_series, col)
+        if fcf is None and cashflow_df is not None and not cashflow_df.empty:
+            ocf = _lookup_by_period(ocf_series, col)
+            capex = _lookup_by_period(capex_series, col)
+            if ocf is not None and capex is not None:
+                # yfinance reports CapEx as negative; handle positive convention defensively
+                fcf = ocf + capex if capex <= 0 else ocf - capex
 
         margin = round((net / rev) * 100.0, 2) if (rev is not None and rev > 0 and net is not None) else None
+        op_margin = round((op_inc / rev) * 100.0, 2) if (rev is not None and rev > 0 and op_inc is not None) else None
+        debt_to_assets = (
+            round((debt / assets) * 100.0, 2) if (debt is not None and assets is not None and assets > 0) else None
+        )
+        fcf_margin = round((fcf / rev) * 100.0, 2) if (rev is not None and rev > 0 and fcf is not None) else None
         rev_growth = (
             round(((rev - prev_rev) / abs(prev_rev)) * 100.0, 2)
             if (rev is not None and prev_rev is not None and prev_rev > 0)
@@ -564,10 +602,15 @@ def analyze_financial_statements(
             {
                 "Period Ending": period_label,
                 "Revenue": rev,
+                "Operating Income": op_inc,
                 "Net Profit / Loss": net,
                 "Total Debt": debt,
                 "Total Assets": assets,
+                "Free Cash Flow": fcf,
                 "Profit Margin (%)": margin,
+                "Operating Margin (%)": op_margin,
+                "Debt-to-Assets (%)": debt_to_assets,
+                "Free Cash Flow Margin (%)": fcf_margin,
                 "Revenue Growth (%)": rev_growth,
                 "Profit Growth (%)": profit_growth,
             }
@@ -837,4 +880,893 @@ def compute_normalized_comparison(
         "risk_a": risk_a,
         "risk_b": risk_b,
         "hypothetical": hypothetical,
+    }
+
+
+PEER_KPI_DEFINITIONS = {
+    "Revenue Growth (%)": "Percentage change in annual sales compared with the previous fiscal year.",
+    "Net Profit Margin (%)": "Share of each 100 currency units of sales kept as final profit after all costs and taxes (Net Income ÷ Revenue × 100).",
+    "Operating Profit Margin (%)": "Share of sales left after core operating expenses, before interest and taxes (Operating Income ÷ Revenue × 100).",
+    "Debt-to-Assets Ratio (%)": "Proportion of a company's total assets financed by debt (Total Debt ÷ Total Assets × 100). Lower generally indicates less debt reliance.",
+    "Free Cash Flow": "Actual cash generated by the business after funding day-to-day operations and capital expenditures (Operating Cash Flow − CapEx).",
+    "Free Cash Flow Margin (%)": "Share of sales turned into spendable cash after capital spending (Free Cash Flow ÷ Revenue × 100).",
+    "Peer-Group Median": "The middle value across selected companies with available data; less distorted by extreme outliers than a simple average.",
+    "Gap vs. Peer Median": "Company KPI minus Peer-Group Median. Positive means above the middle peer (note: for Debt-to-Assets, higher means more debt reliance).",
+}
+
+
+def compute_multi_normalized_comparison(
+    dfs_by_symbol: dict[str, pd.DataFrame],
+    period_key: str,
+    starting_investment: float | None = None,
+) -> dict:
+    """Aligns 2 to 5 stock histories on common overlapping trading dates first, then slices and indexes to 100."""
+    aligned_series: dict[str, pd.Series] = {}
+    raw_counts: dict[str, int] = {}
+    for sym, df in dfs_by_symbol.items():
+        if df is None or df.empty or "Close" not in df.columns:
+            continue
+        close = pd.to_numeric(df["Close"], errors="coerce").dropna()
+        if close.empty:
+            continue
+        s = close.copy()
+        s.index = s.index.normalize()
+        s = s[~s.index.duplicated(keep="last")]
+        aligned_series[sym] = s
+        raw_counts[sym] = len(s)
+
+    if len(aligned_series) < 2:
+        return {
+            "available": False,
+            "reason": "Insufficient overlapping price history for at least two selected companies.",
+        }
+
+    # Align on overlapping trading dates BEFORE slicing so all peers share identical start/end dates
+    full_merged = pd.concat(aligned_series, axis=1).dropna()
+    if full_merged.empty:
+        return {
+            "available": False,
+            "reason": "No common overlapping trading dates across all selected companies.",
+        }
+
+    merged = filter_history_by_period(full_merged, period_key)
+    if len(merged) < 2 or (merged.iloc[0] <= 0).any():
+        return {
+            "available": False,
+            "reason": "Fewer than 2 comparable overlapping trading days across all selected companies in this period.",
+        }
+
+    # Count unmatched holiday/calendar days within the selected window
+    w_start, w_end = merged.index[0], merged.index[-1]
+    window_union = pd.concat(
+        {sym: s.loc[(s.index >= w_start) & (s.index <= w_end)] for sym, s in aligned_series.items()},
+        axis=1,
+    )
+    dropped_days = int(len(window_union) - len(merged))
+
+    norm_df = pd.DataFrame(index=merged.index)
+    returns: dict[str, float] = {}
+    risks: dict[str, dict] = {}
+    hypothetical_end: dict[str, float] = {}
+
+    for sym in merged.columns:
+        start_px = float(merged[sym].iloc[0])
+        end_px = float(merged[sym].iloc[-1])
+        norm_df[sym] = (merged[sym] / start_px) * 100.0
+        ret = round(((end_px - start_px) / start_px) * 100.0, 2)
+        returns[sym] = ret
+        risks[sym] = calculate_basic_risk(pd.DataFrame({"Close": merged[sym]}))
+        if starting_investment and starting_investment > 0:
+            hypothetical_end[sym] = round(float(starting_investment) * (1.0 + ret / 100.0), 2)
+
+    return {
+        "available": True,
+        "symbols": list(merged.columns),
+        "start_date": w_start.strftime("%Y-%m-%d"),
+        "end_date": w_end.strftime("%Y-%m-%d"),
+        "overlapping_days": len(merged),
+        "dropped_unmatched_days": dropped_days,
+        "return_basis": "Total Return (dividend- and split-adjusted)",
+        "norm_df": norm_df,
+        "returns": returns,
+        "risks": risks,
+        "hypothetical": (
+            {"start": float(starting_investment), "end_values": hypothetical_end}
+            if starting_investment and starting_investment > 0
+            else None
+        ),
+    }
+
+
+def _to_valid_float(val) -> float | None:
+    if val is None:
+        return None
+    try:
+        num = float(val)
+        if pd.isna(num) or np.isinf(num):
+            return None
+        return num
+    except (TypeError, ValueError):
+        return None
+
+
+def build_peer_benchmark(peers: list[dict]) -> dict:
+    """Builds a peer-group financial benchmark table with medians, gaps, disclosures, and insights.
+
+    Never substitutes zero for missing data. Suppresses cross-currency monetary FCF medians.
+    """
+    ratio_kpis = [
+        ("Revenue Growth (%)", "Revenue Growth (%)", "pct", True),
+        ("Net Profit Margin (%)", "Profit Margin (%)", "pct", True),
+        ("Operating Profit Margin (%)", "Operating Margin (%)", "pct", True),
+        ("Debt-to-Assets Ratio (%)", "Debt-to-Assets (%)", "pct", False),
+        ("Free Cash Flow Margin (%)", "Free Cash Flow Margin (%)", "pct", True),
+    ]
+
+    fin_currencies = {
+        p.get("fin_currency") for p in peers if p.get("fin_currency")
+    }
+    same_fin_currency = len(fin_currencies) == 1
+    shared_fcf_currency = next(iter(fin_currencies)) if same_fin_currency else None
+
+    industries = {p.get("industry") or "Unknown" for p in peers}
+    sectors = {p.get("sector") or "Unknown" for p in peers}
+    period_ends = {}
+
+    rows = []
+    for p in peers:
+        sym = p["symbol"]
+        latest = p.get("annual_fin", {}).get("latest") or {}
+        period_ends[sym] = latest.get("Period Ending")
+        rows.append(
+            {
+                "symbol": sym,
+                "name": p.get("name") or sym,
+                "fin_currency": p.get("fin_currency"),
+                "Period Ending": latest.get("Period Ending"),
+                "Revenue": _to_valid_float(latest.get("Revenue")),
+                "Net Profit / Loss": _to_valid_float(latest.get("Net Profit / Loss")),
+                "Total Debt": _to_valid_float(latest.get("Total Debt")),
+                "Total Assets": _to_valid_float(latest.get("Total Assets")),
+                "Revenue Growth (%)": _to_valid_float(latest.get("Revenue Growth (%)")),
+                "Net Profit Margin (%)": _to_valid_float(latest.get("Profit Margin (%)")),
+                "Operating Profit Margin (%)": _to_valid_float(latest.get("Operating Margin (%)")),
+                "Debt-to-Assets Ratio (%)": _to_valid_float(latest.get("Debt-to-Assets (%)")),
+                "Free Cash Flow": _to_valid_float(latest.get("Free Cash Flow")),
+                "Free Cash Flow Margin (%)": _to_valid_float(latest.get("Free Cash Flow Margin (%)")),
+            }
+        )
+
+    kpi_df = pd.DataFrame(rows).set_index("symbol")
+
+    medians: dict[str, float | None] = {}
+    kpi_counts: dict[str, int] = {}
+    for kpi_name, _, _, _ in ratio_kpis:
+        series = pd.to_numeric(kpi_df[kpi_name], errors="coerce").dropna()
+        kpi_counts[kpi_name] = int(len(series))
+        medians[kpi_name] = round(float(series.median()), 2) if len(series) >= 2 else None
+
+    fcf_series = pd.to_numeric(kpi_df["Free Cash Flow"], errors="coerce").dropna()
+    kpi_counts["Free Cash Flow"] = int(len(fcf_series))
+    if same_fin_currency and len(fcf_series) >= 2:
+        medians["Free Cash Flow"] = round(float(fcf_series.median()), 2)
+    else:
+        medians["Free Cash Flow"] = None
+
+    # Build display KPI table + gap table (percentage points for ratios; currency for FCF)
+    kpi_table = []
+    gap_table = []
+    gap_chart_data: dict[str, list[float | None]] = {p["symbol"]: [] for p in peers}
+    gap_chart_labels = [k for k, _, _, _ in ratio_kpis]
+
+    for kpi_name, _, _, higher_is_better in ratio_kpis:
+        med = medians[kpi_name]
+        row_disp: dict[str, str] = {"KPI": kpi_name}
+        row_gap: dict[str, str] = {"KPI": kpi_name}
+        for p in peers:
+            sym = p["symbol"]
+            val = _to_valid_float(kpi_df.loc[sym, kpi_name])
+            row_disp[sym] = f"{val:+.2f}%" if (val is not None and kpi_name == "Revenue Growth (%)") else (f"{val:.2f}%" if val is not None else "Unavailable")
+            if val is not None and med is not None:
+                gap = round(val - med, 2)
+                row_gap[sym] = f"{gap:+.2f} pp"
+                gap_chart_data[sym].append(gap)
+            else:
+                row_gap[sym] = "Unavailable"
+                gap_chart_data[sym].append(None)
+        row_disp["Peer Median"] = (
+            f"{med:+.2f}%" if (med is not None and kpi_name == "Revenue Growth (%)") else (f"{med:.2f}%" if med is not None else "N/A (<2 peers)")
+        )
+        row_gap["Higher Better"] = "Yes" if higher_is_better else "Lower debt"
+        kpi_table.append(row_disp)
+        gap_table.append(row_gap)
+
+    # Free Cash Flow row (monetary — respects currency homogeneity)
+    fcf_med = medians["Free Cash Flow"]
+    fcf_disp: dict[str, str] = {"KPI": "Free Cash Flow (annual)"}
+    fcf_gap_row: dict[str, str] = {"KPI": "Free Cash Flow (annual)"}
+    for p in peers:
+        sym = p["symbol"]
+        val = _to_valid_float(kpi_df.loc[sym, "Free Cash Flow"])
+        fc = p.get("fin_currency")
+        fcf_disp[sym] = format_large_number(val, fc) if val is not None else "Unavailable"
+        if val is not None and fcf_med is not None and shared_fcf_currency:
+            gap = val - fcf_med
+            sign = "+" if gap > 0 else ("-" if gap < 0 else "")
+            fcf_gap_row[sym] = f"{sign}{format_large_number(abs(gap), shared_fcf_currency)}"
+        else:
+            fcf_gap_row[sym] = "Mixed currency" if not same_fin_currency else "Unavailable"
+    fcf_disp["Peer Median"] = (
+        format_large_number(fcf_med, shared_fcf_currency)
+        if fcf_med is not None
+        else ("Mixed currencies" if not same_fin_currency else "N/A (<2 peers)")
+    )
+    fcf_gap_row["Higher Better"] = "Yes"
+    kpi_table.append(fcf_disp)
+    gap_table.append(fcf_gap_row)
+
+    # Data quality & comparability disclosures
+    disclosures: list[str] = []
+    if len(industries) > 1:
+        ind_list = ", ".join(f"{p['symbol']}: {p.get('industry') or 'Unknown'}" for p in peers)
+        disclosures.append(
+            f"Mixed Industries: Selected companies operate in different industries ({ind_list}). "
+            "Benchmarks are most reliable when comparing businesses with similar models and cost structures."
+        )
+    if len(sectors) > 1 and len(industries) <= 1:
+        disclosures.append("Selected companies span multiple sectors; interpret margin and debt differences with care.")
+    if not same_fin_currency and len(fin_currencies) > 1:
+        cur_list = ", ".join(f"{p['symbol']}: {p.get('fin_currency') or 'Unknown'}" for p in peers)
+        disclosures.append(
+            f"Mixed Reporting Currencies ({cur_list}): Monetary figures such as Revenue and Free Cash Flow are NOT converted across currencies. "
+            "Focus on ratio/margin KPIs (%, pp) and peer-median gaps rather than raw currency totals."
+        )
+    valid_months = {str(v)[:7] for v in period_ends.values() if v}
+    if len(valid_months) > 1:
+        pe_list = ", ".join(f"{sym}: {pe or 'Unavailable'}" for sym, pe in period_ends.items())
+        disclosures.append(
+            f"Different Fiscal Year-Ends ({pe_list}): Annual statements cover slightly different 12-month windows."
+        )
+
+    missing_items = []
+    for p in peers:
+        sym = p["symbol"]
+        absent = [
+            col for col in ("Revenue Growth (%)", "Net Profit Margin (%)", "Operating Profit Margin (%)", "Debt-to-Assets Ratio (%)", "Free Cash Flow")
+            if _to_valid_float(kpi_df.loc[sym, col]) is None
+        ]
+        if absent:
+            missing_items.append(f"{sym} missing {', '.join(absent)}")
+    if missing_items:
+        disclosures.append(
+            "Unavailable Data (kept blank, never replaced with 0): " + "; ".join(missing_items) + "."
+        )
+
+    # Rule-based Strengths, Weaknesses / Watchouts & Unusual Trends
+    strengths: list[str] = []
+    weaknesses: list[str] = []
+    trends: list[str] = []
+    insights: list[str] = []
+
+    for kpi_name, _, _, higher_is_better in ratio_kpis:
+        med = medians[kpi_name]
+        if med is None:
+            continue
+        series = pd.to_numeric(kpi_df[kpi_name], errors="coerce").dropna()
+        if len(series) < 2:
+            continue
+        best_sym = series.idxmax() if higher_is_better else series.idxmin()
+        worst_sym = series.idxmin() if higher_is_better else series.idxmax()
+        best_val = float(series.loc[best_sym])
+        worst_val = float(series.loc[worst_sym])
+        best_gap = best_val - med
+        worst_gap = worst_val - med
+
+        if abs(best_gap) >= 1.5:
+            direction_word = "above" if best_gap > 0 else "below"
+            strengths.append(
+                f"{best_sym} leads on {kpi_name} at {best_val:.2f}% ({abs(best_gap):.2f} pp {direction_word} the peer median of {med:.2f}%)."
+            )
+        if abs(worst_gap) >= 1.5:
+            direction_word = "below" if worst_gap < 0 else "above"
+            label_word = "trails" if higher_is_better else "carries higher debt reliance on"
+            weaknesses.append(
+                f"{worst_sym} {label_word} {kpi_name} at {worst_val:.2f}% ({abs(worst_gap):.2f} pp {direction_word} the peer median of {med:.2f}%)."
+            )
+
+    # Cross-metric business insights & unusual historical trends
+    for p in peers:
+        sym = p["symbol"]
+        name = p.get("name") or sym
+        rg = _to_valid_float(kpi_df.loc[sym, "Revenue Growth (%)"])
+        npm = _to_valid_float(kpi_df.loc[sym, "Net Profit Margin (%)"])
+        opm = _to_valid_float(kpi_df.loc[sym, "Operating Profit Margin (%)"])
+        net_val = _to_valid_float(kpi_df.loc[sym, "Net Profit / Loss"])
+        fcf_val = _to_valid_float(kpi_df.loc[sym, "Free Cash Flow"])
+        dta = _to_valid_float(kpi_df.loc[sym, "Debt-to-Assets Ratio (%)"])
+        dta_med = medians.get("Debt-to-Assets Ratio (%)")
+
+        # High revenue growth but weak/negative profitability
+        if rg is not None and rg >= 10.0 and npm is not None and npm < 5.0:
+            insights.append(
+                f"Higher revenue does not always mean better profitability: {name} ({sym}) grew revenue by {rg:+.2f}%, "
+                f"yet its net profit margin was only {npm:.2f}%. Fast sales growth can be offset by high costs, expansion spending, or thin pricing."
+            )
+        elif rg is not None and rg < 0 and npm is not None and npm >= 10.0:
+            insights.append(
+                f"{name} ({sym}) experienced a revenue dip ({rg:+.2f}%) but still maintained a healthy net profit margin of {npm:.2f}%, "
+                "suggesting disciplined cost control or pricing power."
+            )
+
+        # Operating vs net margin gap (non-operating costs/taxes/interest impact)
+        if opm is not None and npm is not None and (opm - npm) >= 8.0:
+            trends.append(
+                f"{sym}: Operating margin ({opm:.2f}%) is {(opm - npm):.2f} pp higher than net margin ({npm:.2f}%), "
+                "indicating significant interest, tax, or non-operating expenses below the operating line."
+            )
+
+        # Accounting profit vs real cash flow
+        if net_val is not None and fcf_val is not None:
+            if net_val > 0 and fcf_val < 0:
+                weaknesses.append(
+                    f"{sym} reported a net profit ({format_large_number(net_val, p.get('fin_currency'))}) but negative Free Cash Flow "
+                    f"({format_large_number(fcf_val, p.get('fin_currency'))})."
+                )
+                insights.append(
+                    f"Why cash flow matters: {name} ({sym}) looks profitable on paper, but Free Cash Flow was negative. "
+                    "Businesses rely on actual cash to fund equipment, repay debt, and weather downturns without raising extra money."
+                )
+            elif net_val > 0 and fcf_val > net_val * 1.15:
+                strengths.append(
+                    f"{sym} generated more Free Cash Flow ({format_large_number(fcf_val, p.get('fin_currency'))}) than accounting net profit, "
+                    "showing strong cash conversion."
+                )
+
+        # Debt trend check from multi-year table
+        tbl = p.get("annual_fin", {}).get("table")
+        if isinstance(tbl, pd.DataFrame) and len(tbl) >= 2:
+            curr_d = _to_valid_float(tbl["Total Debt"].iloc[-1]) if "Total Debt" in tbl.columns else None
+            prev_d = _to_valid_float(tbl["Total Debt"].iloc[-2]) if "Total Debt" in tbl.columns else None
+            if curr_d is not None and prev_d is not None and prev_d > 0:
+                d_chg = ((curr_d - prev_d) / prev_d) * 100.0
+                if d_chg >= 20.0:
+                    trends.append(
+                        f"{sym}: Total debt rose {d_chg:+.1f}% year-over-year (from {format_large_number(prev_d, p.get('fin_currency'))} "
+                        f"to {format_large_number(curr_d, p.get('fin_currency'))})."
+                    )
+                    insights.append(
+                        f"Why rising debt needs context: {name} ({sym}) increased total debt by {d_chg:+.1f}% YoY. "
+                        "Debt can fund productive expansion, but higher borrowing also raises interest obligations—especially if cash flow slows."
+                    )
+
+            curr_m = _to_valid_float(tbl["Profit Margin (%)"].iloc[-1]) if "Profit Margin (%)" in tbl.columns else None
+            prev_m = _to_valid_float(tbl["Profit Margin (%)"].iloc[-2]) if "Profit Margin (%)" in tbl.columns else None
+            if curr_m is not None and prev_m is not None and abs(curr_m - prev_m) >= 5.0:
+                verb = "expanded" if curr_m > prev_m else "contracted"
+                trends.append(
+                    f"{sym}: Net profit margin {verb} by {abs(curr_m - prev_m):.2f} pp YoY (from {prev_m:.2f}% to {curr_m:.2f}%)."
+                )
+
+        if dta is not None and dta_med is not None and (dta - dta_med) >= 15.0:
+            insights.append(
+                f"{name} ({sym}) finances {dta:.1f}% of its assets with debt, well above the peer median ({dta_med:.1f}%). "
+                "Higher debt-to-assets does not automatically mean danger, though it makes earnings more sensitive to interest rates."
+            )
+
+    # Fallback general beginner guidance when no dramatic anomalies fire
+    if not insights:
+        insights.append(
+            "Compare companies using margins and ratios rather than raw revenue alone: a smaller business with higher Operating Margin "
+            "and positive Free Cash Flow Margin can be more financially resilient than a larger peer with thin margins."
+        )
+    insights.append(
+        "Reminder: Financial ratios describe past reported performance across the latest fiscal year and are educational comparisons—not buy or sell recommendations."
+    )
+
+    return {
+        "peer_count": len(peers),
+        "same_industry": len(industries) == 1,
+        "same_currency": same_fin_currency,
+        "shared_fcf_currency": shared_fcf_currency,
+        "kpi_table": kpi_table,
+        "gap_table": gap_table,
+        "gap_chart": {
+            "labels": gap_chart_labels,
+            "series": gap_chart_data,
+        },
+        "medians": medians,
+        "kpi_counts": kpi_counts,
+        "disclosures": disclosures,
+        "strengths": strengths,
+        "weaknesses": weaknesses,
+        "trends": trends,
+        "insights": insights,
+        "kpi_definitions": PEER_KPI_DEFINITIONS,
+    }
+
+
+RISK_BENCHMARK_DEFINITIONS = {
+    "Cumulative Historical Return": "Total percentage change from the start of the selected period to the end: (End Price ÷ Start Price − 1) × 100.",
+    "Benchmark Return": "Cumulative percentage return of the chosen market index (e.g., S&P 500 or NIFTY 50) over the exact same trading dates.",
+    "Excess Return": "Stock Cumulative Return minus Benchmark Return (in percentage points). Positive means the stock beat the benchmark; negative means it lagged.",
+    "Annualized Volatility": "Standard deviation of daily returns scaled to a 252-trading-day year. Higher volatility means larger typical price swings up and down.",
+    "Maximum Drawdown": "Steepest percentage fall from a historical peak to a subsequent lowest point (trough) during the selected window.",
+    "Recovery Duration": "How long it took for the stock price to climb back to its previous peak after hitting the maximum drawdown trough (marked unrecovered if still below peak).",
+    "Rolling Historical Return": "A moving window return (such as 63 trading days ≈ 3 months or 252 days ≈ 1 year) showing how consistently a stock gained or lagged across shifting start dates.",
+    "Outperformance / Underperformance": "Sub-periods (calendar years or quarters) where the stock returned more than, less than, or roughly the same as the market benchmark.",
+}
+
+
+BENCHMARK_CATALOG = [
+    {"symbol": "^SP500TR", "name": "S&P 500 Total Return", "currency": "USD", "return_basis": "total_return"},
+    {"symbol": "^XCMP", "name": "NASDAQ Composite Total Return", "currency": "USD", "return_basis": "total_return"},
+    {"symbol": "^GSPC", "name": "S&P 500 (Price Only)", "currency": "USD", "return_basis": "price_return"},
+    {"symbol": "^IXIC", "name": "NASDAQ Composite (Price Only)", "currency": "USD", "return_basis": "price_return"},
+    {"symbol": "^NSEI", "name": "NIFTY 50 (Price Only)", "currency": "INR", "return_basis": "price_return"},
+    {"symbol": "^BSESN", "name": "SENSEX (Price Only)", "currency": "INR", "return_basis": "price_return"},
+]
+
+BENCHMARK_METADATA = {item["symbol"]: item for item in BENCHMARK_CATALOG}
+
+
+def suggest_default_benchmark(symbol: str, exchange: str | None = None) -> tuple[str, str]:
+    """Selects a regionally appropriate default market index.
+
+    Uses true Total Return indices where freely available on Yahoo Finance (US)
+    to match dividend-adjusted stock returns.
+    """
+    sym = (symbol or "").strip().upper()
+    exch = (exchange or "").strip().upper()
+    if sym.endswith(".NS") or exch in ("NSI", "NSE"):
+        return ("NIFTY 50 (Price Only)", "^NSEI")
+    if sym.endswith(".BO") or exch in ("BSE", "BOM"):
+        return ("SENSEX (Price Only)", "^BSESN")
+    return ("S&P 500 Total Return", "^SP500TR")
+
+
+def _downsample_positions(
+    n: int, max_points: int = 380, must_include: list[int] | None = None
+) -> list[int]:
+    """Evenly samples indices while preserving endpoints and key inflection indices."""
+    if n <= max_points:
+        return list(range(n))
+    step = (n - 1) / (max_points - 1)
+    idxs = {int(round(i * step)) for i in range(max_points)}
+    idxs.add(0)
+    idxs.add(n - 1)
+    if must_include:
+        for p in must_include:
+            if 0 <= p < n:
+                idxs.add(p)
+    return sorted(idxs)
+
+
+def analyze_stock_vs_benchmark(
+    stock_df: pd.DataFrame,
+    bench_df: pd.DataFrame,
+    period_key: str = "1Y",
+    bench_name: str = "S&P 500 Total Return",
+    bench_symbol: str = "^SP500TR",
+    stock_currency: str | None = None,
+    stock_symbol: str = "Stock",
+    start_date: str | None = None,
+    end_date: str | None = None,
+    return_basis: str = "total_return",
+) -> dict:
+    """Computes aligned market-relative returns, volatility, drawdown recovery, rolling returns, and beginner insights.
+
+    Enforces apples-to-apples return definitions:
+    - return_basis == 'total_return': stock uses dividend- and split-adjusted prices vs. Total Return index.
+    - return_basis == 'price_return': stock uses split-adjusted price-only Close vs. Price Return index.
+    Aligns on overlapping trading dates BEFORE slicing by period so both sides share exact start/end dates.
+    """
+    if stock_df is None or stock_df.empty or "Close" not in stock_df.columns:
+        return {"available": False, "reason": f"Historical price data is unavailable for '{stock_symbol}'."}
+    if bench_df is None or bench_df.empty or "Close" not in bench_df.columns:
+        return {"available": False, "reason": f"Historical price data is unavailable for benchmark '{bench_name} ({bench_symbol})'."}
+
+    s_close = pd.to_numeric(stock_df["Close"], errors="coerce").dropna().copy()
+    b_close = pd.to_numeric(bench_df["Close"], errors="coerce").dropna().copy()
+    s_close.index = s_close.index.normalize()
+    b_close.index = b_close.index.normalize()
+    s_close = s_close[~s_close.index.duplicated(keep="last")].sort_index()
+    b_close = b_close[~b_close.index.duplicated(keep="last")].sort_index()
+
+    # Inner-join FIRST on overlapping trading dates, THEN slice the requested period
+    full_merged = pd.concat([s_close.rename("stock"), b_close.rename("bench")], axis=1).dropna()
+    if full_merged.empty:
+        return {
+            "available": False,
+            "reason": "No overlapping trading dates exist between the stock and selected benchmark.",
+        }
+
+    if period_key == "CUSTOM" and start_date and end_date:
+        mask = (full_merged.index >= pd.Timestamp(start_date)) & (full_merged.index <= pd.Timestamp(end_date))
+        merged = full_merged.loc[mask].copy()
+    else:
+        merged = filter_history_by_period(full_merged, period_key)
+
+    if len(merged) < 2 or merged["stock"].iloc[0] <= 0 or merged["bench"].iloc[0] <= 0:
+        return {
+            "available": False,
+            "reason": "Fewer than 2 overlapping trading dates between the stock and benchmark in this period.",
+        }
+
+    s = merged["stock"]
+    b = merged["bench"]
+    n_days = len(merged)
+    start_dt = merged.index[0]
+    end_dt = merged.index[-1]
+
+    # Measure unmatched single-side trading days excluded due to exchange holidays/calendars
+    s_win_cnt = int(((s_close.index >= start_dt) & (s_close.index <= end_dt)).sum())
+    b_win_cnt = int(((b_close.index >= start_dt) & (b_close.index <= end_dt)).sum())
+    dropped_stock_days = max(0, s_win_cnt - n_days)
+    dropped_bench_days = max(0, b_win_cnt - n_days)
+
+    # Cumulative & Excess returns
+    stock_ret = float(((s.iloc[-1] / s.iloc[0]) - 1.0) * 100.0)
+    bench_ret = float(((b.iloc[-1] / b.iloc[0]) - 1.0) * 100.0)
+    excess_ret = stock_ret - bench_ret
+
+    # Daily & Annualized Volatility (sample std, ddof=1, 252 trading days)
+    s_daily = s.pct_change().dropna()
+    b_daily = b.pct_change().dropna()
+    s_ann_vol = float(s_daily.std() * np.sqrt(252) * 100.0) if len(s_daily) >= 2 else None
+    b_ann_vol = float(b_daily.std() * np.sqrt(252) * 100.0) if len(b_daily) >= 2 else None
+
+    # Normalized curves (Base = 100)
+    norm_stock = (s / float(s.iloc[0])) * 100.0
+    norm_bench = (b / float(b.iloc[0])) * 100.0
+
+    # Maximum Drawdown + Peak, Trough & Recovery Duration
+    s_peak = s.cummax()
+    s_dd = ((s - s_peak) / s_peak) * 100.0
+    b_peak = b.cummax()
+    b_dd = ((b - b_peak) / b_peak) * 100.0
+
+    trough_idx_ts = s_dd.idxmin()
+    trough_pos = int(merged.index.get_loc(trough_idx_ts))
+    max_dd = float(s_dd.loc[trough_idx_ts])
+    peak_val_at_trough = float(s_peak.loc[trough_idx_ts])
+
+    # Earliest date achieving that peak value before the trough
+    prior_slice = s.iloc[: trough_pos + 1]
+    peak_matches = prior_slice[prior_slice >= peak_val_at_trough - 1e-12]
+    peak_idx_ts = peak_matches.index[0]
+    peak_pos = int(merged.index.get_loc(peak_idx_ts))
+
+    peak_to_trough_cal = int((trough_idx_ts - peak_idx_ts).days)
+    peak_to_trough_trading = int(trough_pos - peak_pos)
+
+    recovery_pos = None
+    recovery_info: dict = {}
+    if max_dd >= -1e-9:
+        recovery_info = {
+            "recovered": True,
+            "has_drawdown": False,
+            "recovery_date": None,
+            "trough_to_recovery_days": 0,
+            "peak_to_recovery_days": 0,
+            "trough_to_recovery_trading_days": 0,
+            "label": "No decline recorded in window",
+        }
+    else:
+        after_trough = s.iloc[trough_pos + 1 :]
+        rec_matches = after_trough[after_trough >= peak_val_at_trough - 1e-12]
+        if not rec_matches.empty:
+            rec_ts = rec_matches.index[0]
+            recovery_pos = int(merged.index.get_loc(rec_ts))
+            t_to_r_cal = int((rec_ts - trough_idx_ts).days)
+            p_to_r_cal = int((rec_ts - peak_idx_ts).days)
+            t_to_r_trading = int(recovery_pos - trough_pos)
+            recovery_info = {
+                "recovered": True,
+                "has_drawdown": True,
+                "recovery_date": rec_ts.strftime("%Y-%m-%d"),
+                "trough_to_recovery_days": t_to_r_cal,
+                "peak_to_recovery_days": p_to_r_cal,
+                "trough_to_recovery_trading_days": t_to_r_trading,
+                "label": f"{t_to_r_cal} cal. days after trough ({p_to_r_cal} total from peak)",
+            }
+        else:
+            ongoing_peak_days = int((end_dt - peak_idx_ts).days)
+            ongoing_trough_days = int((end_dt - trough_idx_ts).days)
+            recovery_info = {
+                "recovered": False,
+                "has_drawdown": True,
+                "recovery_date": None,
+                "ongoing_days_since_peak": ongoing_peak_days,
+                "ongoing_days_since_trough": ongoing_trough_days,
+                "label": f"Not yet recovered ({ongoing_peak_days} days since peak)",
+            }
+
+    # Downsample chart series cleanly for lean Vercel payloads (preserve key points!)
+    must_pts = [peak_pos, trough_pos]
+    if recovery_pos is not None:
+        must_pts.append(recovery_pos)
+    sample_idx = _downsample_positions(n_days, max_points=380, must_include=must_pts)
+
+    series_out = {
+        "dates": [merged.index[i].strftime("%Y-%m-%d") for i in sample_idx],
+        "norm_stock": [round(float(norm_stock.iloc[i]), 3) for i in sample_idx],
+        "norm_bench": [round(float(norm_bench.iloc[i]), 3) for i in sample_idx],
+        "drawdown_pct": [round(float(s_dd.iloc[i]), 2) for i in sample_idx],
+        "bench_drawdown_pct": [round(float(b_dd.iloc[i]), 2) for i in sample_idx],
+    }
+
+    # Rolling historical returns (63d ≈ 3M, 252d ≈ 1Y)
+    rolling_out: dict[str, dict] = {}
+    for win_days, win_key, win_label in [
+        (63, "63d", "3-Month Rolling (63 trading days)"),
+        (252, "252d", "1-Year Rolling (252 trading days)"),
+    ]:
+        if n_days >= win_days + 5:
+            rs = (s.pct_change(win_days) * 100.0).dropna()
+            rb = (b.pct_change(win_days) * 100.0).dropna()
+            rc = pd.concat([rs.rename("s"), rb.rename("b")], axis=1).dropna()
+            if len(rc) >= 2:
+                rex = rc["s"] - rc["b"]
+                out_wins = int((rex > 0).sum())
+                tot_wins = int(len(rex))
+                r_idx = _downsample_positions(tot_wins, max_points=260)
+                rolling_out[win_key] = {
+                    "label": win_label,
+                    "dates": [rc.index[i].strftime("%Y-%m-%d") for i in r_idx],
+                    "stock": [round(float(rc["s"].iloc[i]), 2) for i in r_idx],
+                    "benchmark": [round(float(rc["b"].iloc[i]), 2) for i in r_idx],
+                    "excess": [round(float(rex.iloc[i]), 2) for i in r_idx],
+                    "stats": {
+                        "avg_stock": round(float(rc["s"].mean()), 2),
+                        "avg_bench": round(float(rc["b"].mean()), 2),
+                        "best_stock": round(float(rc["s"].max()), 2),
+                        "worst_stock": round(float(rc["s"].min()), 2),
+                        "outperform_windows": out_wins,
+                        "total_windows": tot_wins,
+                        "outperform_pct": round((out_wins / tot_wins) * 100.0, 1),
+                    },
+                }
+
+    # Sub-period outperformance / underperformance table (calendar years if >=2 yrs, else quarters)
+    span_years = len(merged.index.year.unique())
+    use_yearly = span_years >= 2
+    period_rows = []
+    out_cnt = under_cnt = match_cnt = 0
+
+    if use_yearly:
+        groups = sorted(merged.index.year.unique())
+        current_year = datetime.now().year
+        for idx_g, yr in enumerate(groups):
+            curr_slice = merged[merged.index.year == yr]
+            if len(curr_slice) < 2:
+                continue
+            prev_slice = merged[merged.index.year == (yr - 1)]
+            if not prev_slice.empty:
+                s_base, b_base = float(prev_slice["stock"].iloc[-1]), float(prev_slice["bench"].iloc[-1])
+            else:
+                s_base, b_base = float(curr_slice["stock"].iloc[0]), float(curr_slice["bench"].iloc[0])
+            s_end, b_end = float(curr_slice["stock"].iloc[-1]), float(curr_slice["bench"].iloc[-1])
+            if s_base <= 0 or b_base <= 0:
+                continue
+            sr = round(((s_end / s_base) - 1.0) * 100.0, 2)
+            br = round(((b_end / b_base) - 1.0) * 100.0, 2)
+            ex = round(sr - br, 2)
+            if ex > 0.25:
+                status = "Outperformed"
+                out_cnt += 1
+            elif ex < -0.25:
+                status = "Underperformed"
+                under_cnt += 1
+            else:
+                status = "Matched"
+                match_cnt += 1
+            p_label = f"{yr} (YTD)" if yr == current_year else (f"{yr} (partial)" if idx_g == 0 and prev_slice.empty else str(yr))
+            period_rows.append(
+                {
+                    "Period": p_label,
+                    "Stock Return (%)": sr,
+                    "Benchmark Return (%)": br,
+                    "Excess Return (pp)": ex,
+                    "Status": status,
+                }
+            )
+    else:
+        q_periods = merged.index.to_period("Q")
+        for q_idx, q in enumerate(sorted(q_periods.unique())):
+            curr_slice = merged[q_periods == q]
+            if len(curr_slice) < 2:
+                continue
+            prev_slice = merged[q_periods < q]
+            if not prev_slice.empty:
+                s_base, b_base = float(prev_slice["stock"].iloc[-1]), float(prev_slice["bench"].iloc[-1])
+            else:
+                s_base, b_base = float(curr_slice["stock"].iloc[0]), float(curr_slice["bench"].iloc[0])
+            s_end, b_end = float(curr_slice["stock"].iloc[-1]), float(curr_slice["bench"].iloc[-1])
+            if s_base <= 0 or b_base <= 0:
+                continue
+            sr = round(((s_end / s_base) - 1.0) * 100.0, 2)
+            br = round(((b_end / b_base) - 1.0) * 100.0, 2)
+            ex = round(sr - br, 2)
+            if ex > 0.25:
+                status = "Outperformed"
+                out_cnt += 1
+            elif ex < -0.25:
+                status = "Underperformed"
+                under_cnt += 1
+            else:
+                status = "Matched"
+                match_cnt += 1
+            period_rows.append(
+                {
+                    "Period": f"{q} (partial)" if q_idx == 0 and prev_slice.empty else str(q),
+                    "Stock Return (%)": sr,
+                    "Benchmark Return (%)": br,
+                    "Excess Return (pp)": ex,
+                    "Status": status,
+                }
+            )
+
+    # Disclosures: return basis, dividends, corporate actions, overlapping dates, currency
+    bench_meta = BENCHMARK_METADATA.get(bench_symbol)
+    bench_currency = bench_meta["currency"] if bench_meta else None
+    is_total_return = return_basis == "total_return"
+
+    basis_label = (
+        "Total Return (dividend- and split-adjusted)"
+        if is_total_return
+        else "Price Return (split-adjusted, excluding dividends)"
+    )
+    disclosures: list[str] = []
+    if is_total_return:
+        disclosures.append(
+            f"Return Basis: {basis_label}. Both {stock_symbol} (auto_adjust=True) and {bench_name} include reinvested dividends and corporate split adjustments for an apples-to-apples comparison."
+        )
+    else:
+        tr_hint = (
+            " For a dividend-inclusive Total Return comparison, select S&P 500 Total Return (^SP500TR) or NASDAQ Composite Total Return (^XCMP)."
+            if bench_symbol in ("^GSPC", "^IXIC")
+            else " Yahoo Finance does not provide a free Total Return Index for this benchmark."
+        )
+        disclosures.append(
+            f"Return Basis: {basis_label}. Because {bench_name} ({bench_symbol}) is a price-only index, {stock_symbol} is intentionally switched to split-adjusted price-only returns (auto_adjust=False) so dividends are excluded on both sides.{tr_hint} Total shareholder return including dividends would be higher for dividend-paying stocks and indices."
+        )
+
+    date_note = (
+        f"Trading Dates: Aligned across {n_days} common overlapping trading days ({start_dt.strftime('%Y-%m-%d')} to {end_dt.strftime('%Y-%m-%d')})."
+    )
+    if dropped_stock_days > 0 or dropped_bench_days > 0:
+        date_note += (
+            f" Excluded {dropped_stock_days} unmatched stock session(s) and {dropped_bench_days} unmatched benchmark session(s) due to exchange holiday/calendar differences."
+        )
+    disclosures.append(date_note)
+
+    if not stock_currency:
+        disclosures.append(
+            f"Currency Notice: Trading currency for {stock_symbol} could not be confirmed from Yahoo Finance (benchmark: {bench_currency or 'Unknown'}). Returns compare local-currency percentage changes without FX conversion."
+        )
+    elif not bench_currency:
+        disclosures.append(
+            f"Currency Notice: Benchmark currency for {bench_symbol} could not be confirmed ({stock_symbol}: {stock_currency.upper()}). Verify currencies before cross-market interpretation."
+        )
+    elif stock_currency.upper() != bench_currency:
+        disclosures.append(
+            f"Currency Difference: {stock_symbol} trades in {stock_currency.upper()}, while {bench_name} is quoted in {bench_currency}. "
+            "Returns compare percentage changes in each asset's local currency without FX conversion."
+        )
+
+    # Beginner-friendly evidence-based insights
+    insights: list[str] = []
+    if stock_ret > 0 and excess_ret < 0:
+        insights.append(
+            f"A positive return does not always mean beating the market: {stock_symbol} gained {stock_ret:+.2f}%, "
+            f"but {bench_name} rose {bench_ret:+.2f}% over the same dates—so {stock_symbol} lagged the market by {abs(excess_ret):.2f} percentage points."
+        )
+    elif stock_ret < 0 and excess_ret > 0:
+        insights.append(
+            f"Relative resilience: Although {stock_symbol} fell {stock_ret:.2f}%, it declined less than {bench_name} ({bench_ret:.2f}%), "
+            f"resulting in a positive excess return of {excess_ret:+.2f} pp."
+        )
+    elif excess_ret > 0:
+        insights.append(
+            f"{stock_symbol} returned {stock_ret:+.2f}% compared with {bench_ret:+.2f}% for {bench_name}, "
+            f"outperforming the benchmark by {excess_ret:+.2f} percentage points over this exact window."
+        )
+    else:
+        insights.append(
+            f"{stock_symbol} returned {stock_ret:+.2f}% compared with {bench_ret:+.2f}% for {bench_name} "
+            f"(excess return: {excess_ret:+.2f} pp). Comparing against an index helps separate company performance from broad market moves."
+        )
+
+    if s_ann_vol is not None and b_ann_vol is not None:
+        ratio = (s_ann_vol / b_ann_vol) if b_ann_vol > 0 else None
+        if ratio is not None and ratio > 1.25:
+            insights.append(
+                f"Why volatility matters: {stock_symbol}'s annualized volatility ({s_ann_vol:.2f}%) was about {ratio:.1f}× higher than {bench_name} ({b_ann_vol:.2f}%). "
+                "Larger swings create sharper temporary drops and require greater comfort with uncertainty."
+            )
+        elif ratio is not None and ratio < 0.85:
+            insights.append(
+                f"Lower swing range: {stock_symbol}'s annualized volatility ({s_ann_vol:.2f}%) was calmer than {bench_name} ({b_ann_vol:.2f}%), "
+                "indicating steadier day-to-day historical movements."
+            )
+        else:
+            insights.append(
+                f"Annualized volatility of {stock_symbol} ({s_ann_vol:.2f}%) was broadly similar to {bench_name} ({b_ann_vol:.2f}%)."
+            )
+
+    if max_dd < -0.1:
+        hypo_left = 100.0 * (1.0 + max_dd / 100.0)
+        insights.append(
+            f"What the maximum drawdown means: From its peak on {peak_idx_ts.strftime('%Y-%m-%d')} to its trough on {trough_idx_ts.strftime('%Y-%m-%d')}, "
+            f"{stock_symbol} fell {abs(max_dd):.2f}%—meaning 100 units invested at that peak temporarily dropped to about {hypo_left:.2f} units."
+        )
+        if recovery_info["recovered"]:
+            insights.append(
+                f"Recovery duration: After hitting the bottom, {stock_symbol} took {recovery_info['trough_to_recovery_days']} calendar days "
+                f"({recovery_info['peak_to_recovery_days']} days total from the peak) to reclaim its previous high on {recovery_info['recovery_date']}."
+            )
+        else:
+            insights.append(
+                f"Unrecovered drawdown: As of {end_dt.strftime('%Y-%m-%d')}, {stock_symbol} has NOT yet returned to its {peak_idx_ts.strftime('%Y-%m-%d')} peak "
+                f"({recovery_info['ongoing_days_since_peak']} calendar days since peak). Steep losses can take much longer to recover than beginners expect."
+            )
+
+    if rolling_out.get("252d"):
+        r252 = rolling_out["252d"]["stats"]
+        insights.append(
+            f"Consistency check: Across {r252['total_windows']} shifting 1-year holding windows in this period, "
+            f"{stock_symbol} outperformed {bench_name} {r252['outperform_pct']:.1f}% of the time (average 1-year return: {r252['avg_stock']:+.2f}%)."
+        )
+    elif rolling_out.get("63d"):
+        r63 = rolling_out["63d"]["stats"]
+        insights.append(
+            f"Consistency check: Across {r63['total_windows']} shifting 3-month windows in this period, "
+            f"{stock_symbol} outperformed {bench_name} {r63['outperform_pct']:.1f}% of the time."
+        )
+
+    insights.append(
+        "Important reminder: Historical returns, volatility, and drawdowns describe past market behavior only—they do not predict or guarantee future performance."
+    )
+
+    return {
+        "available": True,
+        "stock_symbol": stock_symbol,
+        "benchmark_symbol": bench_symbol,
+        "benchmark_name": bench_name,
+        "return_basis": return_basis,
+        "return_basis_label": basis_label,
+        "stock_currency": stock_currency,
+        "benchmark_currency": bench_currency,
+        "period": period_key,
+        "start_date": start_dt.strftime("%Y-%m-%d"),
+        "end_date": end_dt.strftime("%Y-%m-%d"),
+        "overlapping_days": n_days,
+        "dropped_stock_days": dropped_stock_days,
+        "dropped_bench_days": dropped_bench_days,
+        "kpis": {
+            "stock_return_pct": round(stock_ret, 2),
+            "benchmark_return_pct": round(bench_ret, 2),
+            "excess_return_pct": round(excess_ret, 2),
+            "stock_ann_vol_pct": round(s_ann_vol, 2) if s_ann_vol is not None else None,
+            "benchmark_ann_vol_pct": round(b_ann_vol, 2) if b_ann_vol is not None else None,
+            "max_drawdown_pct": round(max_dd, 2),
+            "bench_max_drawdown_pct": round(float(b_dd.min()), 2),
+            "peak_date": peak_idx_ts.strftime("%Y-%m-%d"),
+            "trough_date": trough_idx_ts.strftime("%Y-%m-%d"),
+            "peak_to_trough_days": peak_to_trough_cal,
+            "peak_to_trough_trading_days": peak_to_trough_trading,
+            "recovery": recovery_info,
+        },
+        "series": series_out,
+        "rolling": rolling_out,
+        "period_comparison": {
+            "granularity": "Calendar Year" if use_yearly else "Calendar Quarter",
+            "rows": period_rows,
+            "outperformed_count": out_cnt,
+            "underperformed_count": under_cnt,
+            "matched_count": match_cnt,
+        },
+        "disclosures": disclosures,
+        "insights": insights,
+        "definitions": RISK_BENCHMARK_DEFINITIONS,
     }

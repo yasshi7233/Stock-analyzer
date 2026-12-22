@@ -1,0 +1,19 @@
+# Virtual environments and caches
+venv/
+.venv/
+.venv-vercel/
+__pycache__/
+*.pyc
+*.pyo
+
+# Local / IDE / environment files
+.git/
+.vercel/
+.vscode/
+.DS_Store
+.env
+.env.*
+*.csv
+
+# Documentation
+README.md
